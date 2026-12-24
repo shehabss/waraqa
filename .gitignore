@@ -1,0 +1,7 @@
+.venv/
+dist/
+release/
+__pycache__/
+*.exe
+*.apk
+*.jks
