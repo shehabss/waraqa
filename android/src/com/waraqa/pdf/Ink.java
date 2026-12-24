@@ -9,12 +9,14 @@ final class Ink {
     private Ink(String s, float w, float h) { steps = s.getBytes(); this.w = w; this.h = h; }
 
     private static String n(float v) { return String.format(Locale.US, "%.2f", v); }
-    private static String rgb(int c) { return n(Color.red(c) / 255f) + " " + n(Color.green(c) / 255f) + " " + n(Color.blue(c) / 255f); }
+    static String rgb(int c) { return n(Color.red(c) / 255f) + " " + n(Color.green(c) / 255f) + " " + n(Color.blue(c) / 255f); }
     static boolean rtl(String s) { for (char c : s.toCharArray()) { int d = Character.getDirectionality(c); if (d == Character.DIRECTIONALITY_LEFT_TO_RIGHT) return false; if (d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) return true; } return false; }
 
-    static Ink text(String s, float size, int color) {
+    static boolean arabic(String s) { for (char c : s.toCharArray()) if (c >= 0x590 && c <= 0x8FF || c >= 0xFB1D && c <= 0xFEFC) return true; return false; }
+    static Ink text(String s, float size, int color) { return text(s, size, color, false, true); }
+    static Ink text(String s, float size, int color, boolean serif, boolean bold) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        p.setTypeface(serif ? Typeface.create(Typeface.SERIF, bold ? Typeface.BOLD : Typeface.NORMAL) : Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
         p.setTextSize(100);
         String[] ls = s.split("\n");
         float f = size / 100, wide = 1, gap = 140;

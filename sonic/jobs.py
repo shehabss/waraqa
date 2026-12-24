@@ -274,11 +274,15 @@ def export_images(fitz, a, progress):
 
 
 def to_text(fitz, a, progress):
-    from .textutil import clean
+    from .textutil import clean, is_rtl
     d = fitz.open(a["file"])
     with open(a["dst"], "w", encoding="utf-8-sig") as f:
         for i in range(d.page_count):
-            f.write(clean(d[i].get_text(sort=False)) + "\n\n")
+            t = clean(d[i].get_text(sort=False))
+            if is_rtl(t):                                 # Arabic next to numbers: put every line in the order it is read in
+                from .render_worker import page_text
+                t = "\n".join(q["text"] for q in page_text(fitz, d, i)[2])
+            f.write(t + "\n\n")
             progress(i + 1, d.page_count)
     return {"dst": a["dst"]}
 
@@ -329,7 +333,12 @@ def compare(fitz, a, progress):
     return {"dst": a["dst"], "changed": changed}
 
 
-JOBS = {f.__name__: f for f in (save, extract, merge, compress, export_images, to_text, compare)}
+def read_words(fitz, a, progress):
+    from .ocr import words
+    return words(fitz, a, progress)
+
+
+JOBS = {f.__name__: f for f in (save, extract, merge, compress, export_images, to_text, compare, read_words)}
 
 
 def main(conn):

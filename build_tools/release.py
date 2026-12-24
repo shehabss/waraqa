@@ -22,11 +22,18 @@ with open(setup, "rb") as f:
     data = f.read()
 if VERSION.encode("utf-16-le") not in data or os.path.getmtime(setup) < newest:
     sys.exit("The installer is older than the code: run build.ps1 first")
+apk, java = os.path.join(root, "Waraqa.apk"), os.path.join(root, "android", "src", "com", "waraqa", "pdf")
+with open(os.path.join(java, "Main.java"), encoding="utf-8") as f:
+    phone = re.search(r'VERSION = "([\d.]+)"', f.read()).group(1)
+if os.path.getmtime(apk) < max(os.path.getmtime(os.path.join(java, f)) for f in os.listdir(java)):
+    sys.exit("Waraqa.apk is older than its code: run android/build.py first")
 out = os.path.join(root, "release")
 os.makedirs(out, exist_ok=True)
 shutil.copyfile(setup, os.path.join(out, "Waraqa-Setup.exe"))
+shutil.copyfile(apk, os.path.join(out, "Waraqa.apk"))
 with open(os.path.join(out, "update.json"), "w", encoding="utf-8") as f:
-    json.dump({"version": VERSION, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "notes": {"ar": sys.argv[1], "en": sys.argv[2]}}, f, ensure_ascii=False, indent=1)
+    json.dump({"version": VERSION, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "notes": {"ar": sys.argv[1], "en": sys.argv[2]},
+               "android": {"version": phone, "url": UPDATES + "/latest/download/Waraqa.apk"}}, f, ensure_ascii=False, indent=1)
 page = os.path.join(root, "github")
 for d in ("sonic", "tests", "build_tools", "android"):
     shutil.rmtree(os.path.join(page, d), ignore_errors=True)

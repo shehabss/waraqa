@@ -2,7 +2,7 @@
 
 **English** · [العربية](#بالعربي)
 
-A fast PDF reader and editor for Windows, in English and Arabic. Made to stay quick on heavy CAD sheets.
+A fast PDF reader and editor for Windows and Android, in English and Arabic. Made to stay quick on heavy CAD sheets.
 
 ### [⬇ Download for Windows](https://github.com/shehabss/waraqa/releases/latest/download/Waraqa-Setup.exe)
 
@@ -10,11 +10,17 @@ Windows 10 or 11, 64-bit. One click to install, no admin rights needed. Choose *
 
 > If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. This appears because the installer has no paid signature.
 
+### [⬇ Download for Android](https://github.com/shehabss/waraqa/releases/latest/download/Waraqa.apk)
+
+Android 10 or newer. Open the file on the phone and allow the install when it asks. It opens, prints and signs PDF files, edits text, moves and erases parts of a page, arranges pages, fills in forms and exports pictures and text.
+
 ### What it does
 
 - Opens and prints PDF files quickly, including dense CAD drawings, and zooms up to 20000%
 - Edits text, and moves or erases pictures, tables and other parts of a page
-- Review tools: highlight, clouds, shapes, notes, measuring, snipping
+- Reads the words in scanned files (OCR), in English and Arabic, on your own computer, so you can search and copy them
+- Highlights along the words, or by hand like a real highlighter
+- Review tools: clouds, shapes, notes, measuring, snipping
 - Exports pages as pictures at 300, 600 or 1200 DPI
 - Reorders pages and drags them from one file to another
 - Reading mode with warm, grey and night colours
@@ -37,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File build_tools\build.ps1
 
 ## بالعربي
 
-برنامج سريع لفتح وتعديل ملفات PDF على ويندوز، بالعربي والإنجليزي، وبيفضل سريع مع رسومات الكاد التقيلة.
+برنامج سريع لفتح وتعديل ملفات PDF على ويندوز وأندرويد، بالعربي والإنجليزي، وبيفضل سريع مع رسومات الكاد التقيلة.
 
 ### [⬇ نزّل ورقة لويندوز](https://github.com/shehabss/waraqa/releases/latest/download/Waraqa-Setup.exe)
 
@@ -45,11 +51,17 @@ powershell -ExecutionPolicy Bypass -File build_tools\build.ps1
 
 لو ويندوز قال "Windows protected your PC"، دوس **More info** وبعدين **Run anyway**. الرسالة دي بتظهر لأن البرنامج مش عليه توقيع مدفوع.
 
+### [⬇ نزّل ورقة للأندرويد](https://github.com/shehabss/waraqa/releases/latest/download/Waraqa.apk)
+
+أندرويد 10 أو أحدث. افتح الملف على الموبايل ووافق على التسطيب لما يسألك. بيفتح ويطبع ويمضي ملفات PDF، وبيعدّل النص، وبينقل ويمسح أي جزء في الصفحة، وبيرتّب الصفحات، وبيملا الفورمات، وبيطلّع صور ونص.
+
 ### بيعمل إيه
 
 - بيفتح ويطبع ملفات PDF بسرعة، حتى رسومات الكاد الزحمة، وزوم لحد 20000%
 - تعديل النص، ونقل أو مسح الصور والجداول وأي جزء في الصفحة
-- مراجعة: هايلايت وسحابة وأشكال وملاحظات وقياس وقص صورة
+- قراءة الكلام من ملفات السكان (OCR) عربي وإنجليزي على جهازك، فتقدر تدوّر فيه وتنسخه
+- هايلايت على الكلام نفسه، أو بإيدك زي القلم
+- مراجعة: سحابة وأشكال وملاحظات وقياس وقص صورة
 - تصدير الصفحات صور 300 أو 600 أو 1200 DPI
 - ترتيب الصفحات وسحبها من ملف لملف
 - وضع قراءة بألوان مريحة للعين وليلي

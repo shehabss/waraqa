@@ -62,7 +62,7 @@ I = dict(open="\ue8b7", save="\ue74e", saveas="\ue792", print="\ue749", undo="\u
          down="\ue70d", up="\ue70e", close="\ue711", check="\ue73e", warn="\ue7ba", info="\ue946", ruler="\uecc6",
          cloud="\ue753", editline="\ue8ac", sun="\ue706", moon="\ue708", bolt="\ue945", globe="\ue774",
          export="\uf413", compress="\ue73f", merge="\ue97c", split="\ue8de", stamp="\ue8ec", numbers="\ue8a4",
-         flatten="\uea99", txt="\ue8a5", arrow="\uedfb", line="\ue738", underline="\ue8dc", strike="\uede0",
+         flatten="\uea99", txt="\ue8a5", scan="\ue8fe", arrow="\uedfb", line="\ue738", underline="\ue8dc", strike="\uede0",
          compare="\ue8cb", panel="\ue8a0", file="\ue8a5", picture="\ueb9f", move="\ue7c2", read="\ue736", paper="\ue793", play="\ue768", pause="\ue769", minus="\ue738")
 
 
@@ -114,6 +114,14 @@ def icon_pix(name, size=18, color=None, dpr=2.0):
             k.setAlpha(a)
             p.setPen(QPen(k, w, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(_pt(3.5, y), _pt(20.5, y))
+    elif name == "marker":                               # a broad stroke that goes where the hand goes
+        p.scale(size / 24, size / 24)
+        h = QPainterPath()
+        h.moveTo(3, 17)
+        h.cubicTo(6, 5, 10, 5, 12, 12)
+        h.cubicTo(14, 19, 18, 19, 21, 7)
+        p.setPen(QPen(col, 5, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin))
+        p.drawPath(h)
     elif name.startswith("flow_"):                       # little sheets: how pages lie on the screen
         p.setPen(QPen(col, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.scale(size / 24, size / 24)

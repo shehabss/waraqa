@@ -23,7 +23,7 @@ MARGIN = 26
 PAIR = 8                 # between two pages lying side by side
 SHAPES = ("rect", "ellipse", "line", "arrow", "cloud")
 AREA = ("erase", "snip", "crop", "image")
-TEXTTOOLS = ("hl", "underline", "strike")
+TEXTTOOLS = ("hl", "marker", "underline", "strike")
 SMOOTH = QPainter.SmoothPixmapTransform
 
 
@@ -199,6 +199,32 @@ class Inline(QTextEdit):
             elif text.strip() or self.xref:
                 v.host.op("add_text", uid=self.uid, pt=self.pt, text=text, style=st, xref=self.xref)
         v.editing.emit(None)
+
+
+def steady(pts, width):
+    """A hand is never quite straight: a stroke that is nearly a line becomes one, and level when it is nearly level."""
+    a, b = pts[0], pts[-1]
+    L = math.dist(a, b)
+    if len(pts) < 3 and L < 1e-6:
+        return pts
+    if L > width and sum(math.dist(p, q) for p, q in zip(pts, pts[1:])) < 1.25 * L:
+        dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        off = [(p[1] - a[1]) * dx - (p[0] - a[0]) * dy for p in pts]
+        if max(off) - min(off) < .5 * width:
+            if abs(dy) < .08:
+                y = sum(p[1] for p in pts) / len(pts)
+                return [(a[0], y), (b[0], y)]
+            if abs(dx) < .08:
+                x = sum(p[0] for p in pts) / len(pts)
+                return [(x, a[1]), (x, b[1])]
+            return [a, b]
+    out = [a]
+    for p in pts[1:-1]:                                    # points that sit on each other make the ends look torn
+        if math.dist(p, out[-1]) > .12 * width:
+            out.append(p)
+    while len(out) > 1 and math.dist(out[-1], b) < .25 * width:
+        out.pop()
+    return out + [b]
 
 
 class View(QAbstractScrollArea):
@@ -1014,6 +1040,11 @@ class View(QAbstractScrollArea):
             p.drawEllipse(r)
         elif kind == "pen":
             p.drawPolyline(QPolygonF(V))
+        elif kind == "marker" or (kind == "hl" and not st.get("rects")):
+            if len(pts) > 1:
+                p.setCompositionMode(QPainter.CompositionMode_Screen if self.dark else QPainter.CompositionMode_Multiply)
+                p.setPen(QPen(col, pen.widthF(), Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin))
+                p.drawPolyline(QPolygonF([QPointF(q.x() + x * z, q.y() + y * z) for x, y in steady(pts, st["width"])]))
         elif kind == "cloud" and r.width() > 4 and r.height() > 4:
             b = Box(pts[0], pts[-1])
             p.drawPolyline(QPolygonF([QPointF(q.x() + x * z, q.y() + y * z) for x, y in
@@ -1030,8 +1061,11 @@ class View(QAbstractScrollArea):
             p.setCompositionMode(QPainter.CompositionMode_Screen if self.dark else QPainter.CompositionMode_Multiply)
             p.setPen(Qt.NoPen)
             p.setBrush(col)
-            for a in st.get("rects") or [norm(pts[0], pts[-1])]:
-                p.drawRect(self.to_view(i, a))
+            path = QPainterPath()
+            path.setFillRule(Qt.WindingFill)               # lines that touch stay one even colour
+            for a in st["rects"]:
+                path.addRect(self.to_view(i, a))
+            p.drawPath(path)
         elif kind in ("underline", "strike"):
             p.setPen(QPen(col, max(1, 1.2 * z)))
             for a in st.get("rects", ()):
@@ -1120,6 +1154,16 @@ class View(QAbstractScrollArea):
                 if not bd:
                     break
         return bi
+
+    def beside_text(self, c, pt):
+        """On a line of text, or so close to its start or end that the line is what is meant."""
+        x, y = pt
+        for ln in c.text["lines"]:
+            b = ln["bbox"]
+            h = min(b[2] - b[0], b[3] - b[1])
+            if max(b[0] - x, x - b[2]) <= max(1.5 * h, 6 / self.zoom) and max(b[1] - y, y - b[3]) <= max(.3 * h, 2 / self.zoom):
+                return True
+        return False
 
     def range_rects(self, c, a, b):
         a, b = min(a, b), max(a, b)
@@ -1378,8 +1422,10 @@ class View(QAbstractScrollArea):
             return
         st = dict(self.styles.get(t, {"color": (0, 0, 0), "width": 1}))
         self.drag = {"shape": t, "i": i, "uid": uid, "pts": [pt], "style": st, "pos": pos}
-        if t in TEXTTOOLS and c.text:
-            self.drag["a"] = self.char_at(c, pt, near=t != "hl")
+        if t in ("hl", "marker"):
+            st["width"] = st.get("width", 18) / self.zoom      # as wide as it looks on screen, on a letter or on a big drawing
+        if t in TEXTTOOLS and t != "marker" and c.text:
+            self.drag["a"] = self.char_at(c, pt, near=True) if t != "hl" or self.beside_text(c, pt) else None
         self.viewport().update()
 
     def line_at(self, c, pt):
@@ -1488,7 +1534,10 @@ class View(QAbstractScrollArea):
                 if b is not None:
                     d["style"]["rects"] = self.range_rects(c, d["a"], b)
                 d["pts"] = [d["pts"][0], pt]
-            elif k == "pen":
+            elif k in ("hl", "marker") and e.modifiers() & Qt.ShiftModifier:
+                a = d["pts"][0]
+                d["pts"] = [a, (pt[0], a[1]) if abs(pt[0] - a[0]) > abs(pt[1] - a[1]) else (a[0], pt[1])]
+            elif k in ("pen", "hl", "marker"):
                 if math.dist(pt, d["pts"][-1]) * self.zoom > 1.5:
                     d["pts"].append(pt)
             else:
@@ -1547,8 +1596,12 @@ class View(QAbstractScrollArea):
         r = norm(a, b)
         big = math.dist(a, b) * self.zoom > 5
         if k in TEXTTOOLS:
-            if d.get("a") is None and k == "hl" and big and r[2] - r[0] > 1 and r[3] - r[1] > 1:
-                st["rects"] = [r]
+            if d.get("a") is None and k in ("hl", "marker"):
+                if len(pts) > 1 and any(math.dist(a, p) * self.zoom > 5 for p in pts):
+                    pts = steady(pts, st["width"])
+                    self.preview = (uid, "marker", pts, st)
+                    self.host.op("add_annot", uid=uid, kind="marker", pts=pts, style=st)
+                return
             if st.get("rects"):
                 self.preview = (uid, k, pts, st)
                 self.host.op("add_annot", uid=uid, kind="highlight" if k == "hl" else k, pts=[], style=st)

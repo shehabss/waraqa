@@ -72,6 +72,28 @@ class Dialog(QDialog):
         return self.row(label, c)
 
 
+class ReadDialog(Dialog):
+    """Read the words in a scanned file."""
+
+    def __init__(self, parent, have, n):
+        ar, other = any(t.lower().startswith("ar") for t in have), any(not t.lower().startswith("ar") for t in have)
+        super().__init__(parent, T("Read the words in a scanned file", "قراءة الكلام من ملف سكان"), T("Start reading", "ابدأ القراءة"),
+                         T("Reads the whole file on this computer, without the internet. The pages look the same, and you can search and copy the words.",
+                           "بيقرا الملف كله على جهازك من غير نت. شكل الصفحات مش بيتغيّر، وبعدها تقدر تدوّر في الكلام وتنسخه."))
+        self.lang = self.which = None
+        self.ok.setVisible(bool(have))
+        if have:
+            self.which = self.combo(T("Pages", "الصفحات"), [(T("Pages that are only pictures", "الصفحات اللي هي صور بس"), False), (T("All pages", "كل الصفحات"), True)], False)
+        if ar and other:
+            self.lang = self.combo(T("Language", "اللغة"), [(T("Arabic and English", "عربي وإنجليزي"), "both"), (T("Arabic", "عربي"), "ar"), (T("English", "إنجليزي"), "en")], "both")
+        elif not ar:
+            self.body.addWidget(dim(T("To read Arabic too, add Arabic to the Windows languages, then come back here.", "عشان يقرا عربي، ضيف اللغة العربية من إعدادات ويندوز، وارجع هنا تاني.")
+                                    if have else T("Windows has no language to read with yet. Add one in the Windows settings, then come back here.", "ويندوز مفيهوش لغة يقرا بيها لسه. ضيف لغة من إعدادات ويندوز، وارجع هنا تاني.")))
+            b = QPushButton(T("Windows languages", "لغات ويندوز"))
+            b.clicked.connect(lambda: os.startfile("ms-settings:regionlanguage"))
+            self.left.addWidget(b)
+
+
 def parse_pages(s, n):
     """'1-3, 7' -> [0, 1, 2, 6]; None when it makes no sense."""
     s = s.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩،", "0123456789,"))

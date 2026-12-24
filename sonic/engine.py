@@ -3,6 +3,7 @@ import gc
 import json
 import math
 import os
+import re
 import shutil
 import traceback
 
@@ -13,6 +14,16 @@ BIG = 3000              # a comment bigger than this on screen is drawn at this 
 
 class UserError(Exception):
     pass
+
+
+def number_list(t):
+    """A PDF list of numbers, [1 .5 [-.2 3]], as JSON."""
+    out = []
+    for w in re.findall(r"[\[\]]|[^\s\[\]]+", t):
+        if w != "]" and out and out[-1] != "[":
+            out.append(",")
+        out.append(w if w in "[]" else repr(float(w)))
+    return "".join(out)
 
 
 def walk(page):
@@ -219,6 +230,40 @@ class Doc:
             self.bump(uid)
 
     # ---- annotations ---------------------------------------------------
+    def straight(self, a):
+        """Highlights the way a real highlighter leaves them: straight ends and one even colour. The library draws them bulging at the sides."""
+        fitz, doc = self.fitz, self.doc
+        mark = a.type[0] == fitz.PDF_ANNOT_HIGHLIGHT
+        if not mark and not (a.type[0] == fitz.PDF_ANNOT_INK and a.info.get("subject") == "Marker"):
+            return
+        kind, ap = doc.xref_get_key(a.xref, "AP/N")
+        read = lambda k: json.loads(number_list(doc.xref_get_key(a.xref, k)[1]))
+        if kind != "xref":
+            return
+        ap = int(ap.split()[0])
+        try:
+            col = " ".join(f"{c:.4g}" for c in read("C"))
+            n = len(col.split())
+            if mark:
+                q = read("QuadPoints")
+                body = [{1: f"{col} g", 3: f"{col} rg", 4: f"{col} k"}[n]]
+                for i in range(0, len(q) - 7, 8):          # all in one go, so that lines that touch do not come out darker
+                    k = [f"{c:.3f}" for c in q[i:i + 8]]
+                    body.append(f"{k[0]} {k[1]} m {k[2]} {k[3]} l {k[6]} {k[7]} l {k[4]} {k[5]} l h")
+                body.append("f")
+            else:
+                body = [{1: f"{col} G", 3: f"{col} RG", 4: f"{col} K"}[n], f"{a.border.get('width') or 1:.3f} w 0 J 1 j"]
+                for l in read("InkList"):
+                    p = [f"{l[i]:.3f} {l[i + 1]:.3f}" for i in range(0, len(l) - 1, 2)]
+                    body.append(f"{p[0]} m " + " ".join(f"{x} l" for x in p[1:]) + " S")
+        except (ValueError, KeyError, IndexError):
+            return
+        old = doc.xref_get_key(ap, "Resources/ExtGState/H")
+        opacity = doc.xref_get_key(ap, "Resources/ExtGState/H/ca")
+        ca = f"/ca {opacity[1]} /CA {opacity[1]}" if old[0] != "null" and opacity[0] in ("int", "real", "float") else ""
+        doc.xref_set_key(ap, "Resources", f"<</ExtGState<</H<</BM/Multiply {ca}>>>>>>")
+        doc.update_stream(ap, ("q /H gs\n" + "\n".join(body) + "\nQ").encode())
+
     def annots(self, uid, scale, clip=None, only=False):
         """clip: the part of the page on screen. Comments too big to draw whole at this zoom also come as a sharp part of just that.
         only: nothing but those parts."""
@@ -251,7 +296,7 @@ class Doc:
                     s *= BIG / big
                 pm = a.get_pixmap(matrix=fitz.Matrix(s, s), alpha=True)
                 it.update(w=pm.width, h=pm.height, x=pm.x / s, y=pm.y / s, s=s, stride=pm.stride,
-                          mul=t == fitz.PDF_ANNOT_HIGHLIGHT)
+                          mul=t == fitz.PDF_ANNOT_HIGHLIGHT or it["subject"] == "Marker")
                 blobs.append(pm.samples)
                 if big > BIG and clip:
                     it["part"], blob = self._part(a, scale, clip)
@@ -293,8 +338,10 @@ class Doc:
             if kind == "arrow":
                 a.set_line_ends(fitz.PDF_ANNOT_LE_NONE, fitz.PDF_ANNOT_LE_CLOSED_ARROW)
                 fill = color
-        elif kind == "pen":
+        elif kind in ("pen", "marker"):
             a = page.add_ink_annot([[tuple(p) for p in P]])
+            if kind == "marker":
+                a.set_info(subject="Marker")
         elif kind == "cloud":
             a = page.add_polyline_annot(cloud_points(box, max(6, min(14, min(box.width, box.height) / 4))))
             a.set_info(subject="Cloud")
@@ -319,6 +366,7 @@ class Doc:
         if text:
             a.set_info(content=text)
         a.update()
+        self.straight(a)
         self.live(uid, a.xref)
         self.bump(uid)
         self.commit(kind)
@@ -413,8 +461,7 @@ class Doc:
             tm = page.rotation_matrix * ~objects.to_screen(page, fitz)
             o, n = (old * tm).normalize(), (new * tm).normalize()
             kind, val = doc.xref_get_key(a.xref, geo)
-            nums = json.loads("[" + ",".join(val.replace("[", " [ ").replace("]", " ] ").split())
-                              .replace("[,", "[").replace(",]", "]") + "]")[0]
+            nums = json.loads(number_list(val))
 
             def fix(v):
                 if v and isinstance(v[0], list):
@@ -427,6 +474,7 @@ class Doc:
             page = self.page(uid)                          # reload_page() refuses pages that hold comments
             a = self.annot(page, xref)
             a.update()
+            self.straight(a)
         elif t == fitz.PDF_ANNOT_STAMP:
             ap = doc.xref_get_key(a.xref, "AP")
             a.set_rect(new)
@@ -452,6 +500,7 @@ class Doc:
             a.set_info(content=style["text"])
         if a.type[0] != self.fitz.PDF_ANNOT_STAMP:
             a.update()
+            self.straight(a)
         self.bump(uid)
         self.commit("style")
 
@@ -718,6 +767,18 @@ class Doc:
         x = page.get_contents()[-1]
         doc.update_stream(x, b"q /SonicGS gs\n" + doc.xref_stream(x) + b"\nQ\n")
 
+    def add_words(self, pages):
+        """What was read in scanned pages, as invisible text over them. pages: {uid: drawing commands}"""
+        from . import ocr
+        have = {p["uid"] for p in self.pages}
+        pages = {u: b for u, b in pages.items() if u in have}
+        if pages:
+            x = ocr.font(self.doc)
+            for u, b in pages.items():
+                ocr.put(self.doc, self.page(u), b, x)
+            self.commit("read words", list(pages))
+        return {"pages": len(pages)}
+
     def flatten(self):
         self.doc.bake(annots=True, widgets=True)
         for p in self.pages:
@@ -758,7 +819,7 @@ def cloud_points(r, rad):
 
 MUTATORS = {"add_annot", "add_text", "add_image", "set_annot_rect", "style_annot", "del_annot", "edit_line", "erase",
             "set_widget", "rotate", "delete_pages", "move_pages", "insert_files", "take_pages", "insert_blank", "duplicate", "crop",
-            "overlay_text", "flatten", "move_area"}
+            "overlay_text", "flatten", "move_area", "add_words"}
 
 
 def handle(fitz, docs, m):

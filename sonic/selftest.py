@@ -58,6 +58,18 @@ def run(ctx, args):
         c = ask("print", {"job": "caps", "args": {"printer": p}})[0]["res"]
         ask("print", {"job": "print", "args": dict(printer=p, devmode=c["devmode"], papers=c["papers"], paper="auto", orient="auto", scale="fit",
                                                    copies=1, color=True, dpi=300, title="t", mode="auto", file=st["snap"], pages=[0], output=out + "\\print.pdf")})
+    def read():
+        from . import ocr
+        have = ocr.languages()
+        if have:                                           # a Windows with no reading language has nothing to check
+            import pymupdf
+            d = pymupdf.open()                             # the first page again, as a scan would have it
+            d.new_page().insert_image((0, 0, 595, 842), filename=out + "/p_1.png")
+            d.save(out + "/scan.pdf")
+            d.close()
+            r = job("read_words", file=out + "/scan.pdf", langs=ocr.choose(have), all=False)
+            if not r["words"]:
+                raise RuntimeError(f"nothing read {r['count']} {have}")
     step("edit", edit)
     step("move", move)
     step("render", lambda: ask("render", {"k": "render", "src": st["snap"], "idx": 0, "scale": 2, "auto": True}))
@@ -68,6 +80,7 @@ def run(ctx, args):
     step("compress", lambda: job("compress", file=st["snap"], dst=out + "/small.pdf", level="medium", before=1))
     step("compare", lambda: job("compare", old=sample, file=st["snap"], dst=out + "/cmp.pdf"))
     step("print", printing)
+    step("ocr", read)
     with open(out + "/selftest.json", "w", encoding="utf-8") as f:
         json.dump(log, f, indent=1)
     for p, c in conns.values():

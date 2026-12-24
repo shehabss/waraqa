@@ -10,32 +10,40 @@ import java.util.concurrent.*;
 
 /** The pages: scrolling, zooming, drawing in pieces, and the marking tools. Lengths inside are in "units": every page is W units wide. */
 final class Pv extends View {
-    static final int NONE = 0, HL = 1, UNDER = 2, STRIKE = 3, PEN = 4, RECT = 5, OVAL = 6, LINE = 7, ARROW = 8, CLOUD = 9, TEXT = 10, NOTE = 11, SIGN = 12, SNIP = 13;
+    static final int NONE = 0, HL = 1, UNDER = 2, STRIKE = 3, PEN = 4, RECT = 5, OVAL = 6, LINE = 7, ARROW = 8, CLOUD = 9, TEXT = 10, NOTE = 11, SIGN = 12, SNIP = 13, EDIT = 14, MOVE = 15, ERASE = 16, MEASURE = 17, CROP = 18, MARKER = 19;
     static final int T = 768;
     static final float W = 600, GAP = 9;
 
     interface Host {
         void tapped();
         void moved(int page, boolean hand);
-        void drawn(int tool, int page, List<PointF> pts);
+        void drawn(int tool, int page, List<PointF> pts, float width);
         void marked(int tool, int page, RectF[] lines);
         void placed(int tool, int page, PointF at);
         void snipped(int page, RectF box);
         void picked(Book.Hit hit);
         void selected(String text);
         void link(int page, float x, float y);
+        void fill(Book.Field f);
+        void boxed(int tool, int page, RectF box);
+        void grabbed(Grab g);
+        void shifted(Grab g);
     }
 
     private static final class Tile { Bitmap b; int ver, x, y; float s; long key; }
     private static final class Look { Bitmap base; float s; int ver = -1; boolean fly; final HashMap<String, Tile> tiles = new HashMap<>(); final HashMap<String, Cookie> busy = new HashMap<>(); }
+    /** A piece of the page that was picked up: where it is in the file, and where it is being taken. */
+    static final class Grab { int page, kind; RectF from, to; Bitmap pic; boolean busy; }
+    static final class Rule { int page; PointF a, b; }
     static final class Wait { int tool, page, color, ver; float width; List<PointF> pts; RectF[] lines; }
 
     Host host;
     Book book;
     Skin skin = Skin.of(0, false);
-    private float[] top = {0};
-    private float z = 1, sx, sy;                    // screen pixels per unit, and how far we are scrolled, in pixels
+    private double[] top = {0};
+    private double sx, sy; private float z = 1;                       // screen pixels per unit, and how far we are scrolled, in pixels
     private int cur = -1;
+    int mode;                                       // 0 all pages under each other, 1 one page at a time, 2 two side by side
     private Look[] looks = {};
     private final LinkedHashSet<Tile> old = new LinkedHashSet<>();
     private long bytes;
@@ -55,6 +63,9 @@ final class Pv extends View {
     Book.Hit hit; private float hx, hy, gx, gy; private boolean carry;
     private PointF selFrom; private int selPage = -1; RectF[] sel; String selText;
     List<Book.Found> found = new ArrayList<>(); int foundAt = -1;
+    Grab grab; private RectF was; private boolean grip, lift; private RectF hitTo;
+    final List<Rule> rules = new ArrayList<>(); float ratio = 100;
+    private final Map<Book.Sheet, Object[]> pieces = new WeakHashMap<>();       // page -> version, list of parts
     // reading
     float lineSec = 7; boolean playing, ruler; private long last; private float carryY;
 
@@ -71,8 +82,8 @@ final class Pv extends View {
         taps = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { tap(e.getX(), e.getY()); return true; }
-            @Override public boolean onSingleTapUp(MotionEvent e) { if (tool == TEXT || tool == NOTE || tool == SIGN) { place(e.getX(), e.getY()); return true; } return false; }
-            @Override public boolean onDoubleTap(MotionEvent e) { if (tool == NONE) { float fit = fit(); animateZoom(z > fit * 1.4f ? fit : fit * 2.8f, e.getX(), e.getY()); } return true; }
+            @Override public boolean onSingleTapUp(MotionEvent e) { if (tool == TEXT || tool == NOTE || tool == SIGN || tool == EDIT) { place(e.getX(), e.getY()); return true; } return false; }
+            @Override public boolean onDoubleTap(MotionEvent e) { if (tool == NONE) { float fit = fit(); animateZoom(z > fit * 1.4f ? mode == 1 ? whole(cur) : fit : fit * 2.8f, e.getX(), e.getY()); } return true; }
             @Override public void onLongPress(MotionEvent e) { if (tool == NONE && !pinching && !moved) startSelect(e.getX(), e.getY()); }
         });
     }
@@ -82,49 +93,76 @@ final class Pv extends View {
         book = b;
         clearAll();
         looks = new Look[b.sheets.length];
-        layoutPages(); z = fit(); sx = sy = 0; cur = -1; since = System.nanoTime();
+        layoutPages(); rules.clear(); cur = mode == 1 ? 0 : -1; z = mode == 1 ? whole(0) : fit(); sx = sy = 0; since = System.nanoTime();
         clamp(); go();
     }
     private float k(int i) { return W / book.sheets[i].w; }                    // units per point
-    float wide(int i) { return width / k(i); }
+    float wide(int i) { return free() ? dp(width < 1 ? 9 : width < 2 ? 15 : 26) / (z * k(i)) : width / k(i); }        // a highlighter is as wide as it looks, on a letter or on a big drawing
+    /** The highlighter: along the words, or by hand where there are none. */
+    private boolean free() { return tool == HL || tool == MARKER; }
+    /** A hand is never quite straight: a stroke that is nearly a line becomes one, and level when it is nearly level. */
+    static List<PointF> steady(List<PointF> p, float w) {
+        PointF a = p.get(0), b = p.get(p.size() - 1); double L = Math.hypot(b.x - a.x, b.y - a.y), way = 0, lo = 0, hi = 0, mx = 0, my = 0;
+        for (int i = 0; i < p.size(); i++) { PointF q = p.get(i); if (i > 0) way += Math.hypot(q.x - p.get(i - 1).x, q.y - p.get(i - 1).y); mx += q.x / p.size(); my += q.y / p.size(); }
+        if (L > w && way < 1.25 * L) {
+            double dx = (b.x - a.x) / L, dy = (b.y - a.y) / L;
+            for (PointF q : p) { double o = (q.y - a.y) * dx - (q.x - a.x) * dy; lo = Math.min(lo, o); hi = Math.max(hi, o); }
+            if (hi - lo < .5 * w) return Arrays.asList(Math.abs(dy) < .08 ? new PointF(a.x, (float) my) : Math.abs(dx) < .08 ? new PointF((float) mx, a.y) : a, Math.abs(dy) < .08 ? new PointF(b.x, (float) my) : Math.abs(dx) < .08 ? new PointF((float) mx, b.y) : b);
+        }
+        List<PointF> o = new ArrayList<>(); o.add(a);
+        for (int i = 1; i < p.size() - 1; i++) { PointF q = p.get(i), l = o.get(o.size() - 1); if (Math.hypot(q.x - l.x, q.y - l.y) > .12 * w) o.add(q); }
+        while (o.size() > 1 && Math.hypot(o.get(o.size() - 1).x - b.x, o.get(o.size() - 1).y - b.y) < .25 * w) o.remove(o.size() - 1);
+        o.add(b); return o;
+    }
     float points(int i, float units) { return units / k(i); }
     private float high(int i) { return book.sheets[i].h * k(i); }
-    float fit() { return getWidth() / W; }
+    float fit() { return getWidth() / span(); }
+    private float whole(int i) { return Math.min(fit(), getHeight() / (high(Math.max(0, i)) + GAP)); }
+    private int per() { return mode == 2 ? 2 : 1; }
+    private float span() { return mode == 2 ? 2 * W + GAP : W; }
+    private float lef(int i) { return mode == 2 && i % 2 == 1 ? W + GAP : 0; }
+    void mode(int m) { if (m == mode) return; int c = page(); mode = m; if (book == null) return; clearAll(); looks = new Look[book.sheets.length]; layoutPages(); cur = c; z = m == 1 ? whole(c) : fit(); sx = 0; goTo(c, 0); }
     private float least() { float m = fit(); int c = Math.max(0, cur); if (c < top.length - 1) m = Math.min(m, getHeight() / (high(c) + GAP)); return Math.max(m, fit() * .25f); }
     private void layoutPages() {
-        top = new float[book.sheets.length + 1];
-        float y = 0;
-        for (int i = 0; i < book.sheets.length; i++) { top[i] = y; y += high(i) + GAP; }
-        top[book.sheets.length] = Math.max(0, y - GAP);
+        int n = book.sheets.length, per = per(); top = new double[n + 1];
+        double y = 0;
+        for (int i = 0; i < n; i += per) { float h = 0; for (int j = i; j < Math.min(n, i + per); j++) { top[j] = y; h = Math.max(h, high(j)); } y += h + GAP; }
+        top[n] = Math.max(0, y - GAP);
     }
     /** Pages were added, removed, turned or measured: stay where we are. */
     void changed(boolean fresh) {
-        int c = Math.max(0, cur); float in = c < top.length ? sy / z - top[c] : 0;
-        if (fresh || looks.length != book.sheets.length) { clearAll(); looks = new Look[book.sheets.length]; }
+        int c = Math.max(0, cur); double in = c < top.length ? sy / z - top[c] : 0; double was = c >= top.length - 1 ? 0 : c == top.length - 2 ? top[c + 1] - top[c] : top[c + 1] - top[c] - GAP; boolean small = mode == 1 && z <= Math.min(fit(), getHeight() / (was + GAP)) * 1.02f;
+        if (fresh || looks.length != book.sheets.length) { rules.clear(); clearAll(); looks = new Look[book.sheets.length]; }
         layoutPages();
         c = Math.min(c, book.sheets.length - 1);
+        if (mode == 1) { cur = c; if (small) z = whole(c); }
         sy = (top[c] + in) * z; clamp(); go();
     }
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         if (book == null || w == 0) return;
-        float y = sy / z;
-        if (ow > 0) { z *= (float) w / ow; sx *= (float) w / ow; } else z = fit();
+        double y = sy / z; int c = Math.max(0, cur); float whole = ow > 0 && z > Math.min(ow / span(), oh / (high(c) + GAP)) * 1.02f ? z * w / ow : whole(c);      // a page that filled the screen still does, also after the keyboard is gone
+        if (ow > 0) { z *= (float) w / ow; sx *= (double) w / ow; } else z = fit();
+        if (mode == 1) z = whole;
         sy = y * z; clamp(); go();
     }
     private void clamp() {
         if (book == null) return;
-        float w = W * z, h = top[top.length - 1] * z;
+        double w = (double) span() * z, a = low(), b = high();
         sx = w <= getWidth() ? (w - getWidth()) / 2 : Math.max(0, Math.min(sx, w - getWidth()));
-        sy = h <= getHeight() ? (h - getHeight()) / 2 : Math.max(0, Math.min(sy, h - getHeight()));
+        sy = b - a <= getHeight() ? a + (b - a - getHeight()) / 2 : Math.max(a, Math.min(sy, b - getHeight()));
     }
-    private int at(float y) { int a = 0, b = top.length - 2; while (a < b) { int m = (a + b + 1) / 2; if (top[m] <= y) a = m; else b = m - 1; } return Math.max(0, a); }
-    private int first() { return at(sy / z); }
-    private int last() { return at((sy + getHeight()) / z); }
+    private double low() { return mode == 1 ? top[Math.max(0, cur)] * z : 0; }
+    private double high() { return mode == 1 ? (top[Math.max(0, cur)] + high(Math.max(0, cur))) * z : top[top.length - 1] * z; }
+    private int at(double y) { int a = 0, b = top.length - 2; while (a < b) { int m = (a + b + 1) / 2; if (top[m] <= y) a = m; else b = m - 1; } return Math.max(0, a); }
+    private int first() { if (mode == 1) return Math.max(0, cur); int i = at(sy / z); return i - i % per(); }
+    private int last() { return mode == 1 ? Math.max(0, cur) : at((sy + getHeight()) / z); }
     int page() { return Math.max(0, cur); }
+    /** The part of this page that is in the middle of the screen. */
+    PointF middle(int p) { return pt(p, getWidth() / 2f, getHeight() / 2f); }
     float zoom() { return z / fit(); }
     private void zoomTo(float n, float fx, float fy) {
-        n = Math.max(least(), Math.min(n, fit() * 60));
-        float ux = (sx + fx) / z, uy = (sy + fy) / z;
+        n = Math.max(least(), Math.min(n, 266.7f / k(page())));          // 20000 %, as on the computer
+        double ux = (sx + fx) / z, uy = (sy + fy) / z;
         z = n; sx = ux * z - fx; sy = uy * z - fy;
         clamp(); go();
     }
@@ -139,30 +177,31 @@ final class Pv extends View {
     void goTo(int p, float yPt) {
         if (book == null || p < 0 || p >= book.sheets.length) return;
         fling.forceFinished(true);
+        if (mode == 1 && cur != p) { boolean small = z <= whole(cur) * 1.02f; cur = p; if (small) z = whole(p); if (host != null) host.moved(p, dragging); }
         sy = (top[p] + yPt * k(p)) * z - (yPt > 0 ? getHeight() * .3f : 0);
         clamp(); go();
     }
     void showBox(int p, RectF r) {
         Book.Sheet s = book.sheets[p];
-        float x = (r.centerX() - s.x0) * k(p) * z;
+        double x = (lef(p) + (r.centerX() - s.x0) * k(p)) * z;
         if (x < sx || x > sx + getWidth()) sx = x - getWidth() / 2f;
         goTo(p, Math.max(.1f, r.top - s.y0));
     }
     private void go() {
         if (book != null && top.length > 1) {
-            int c = at((sy + getHeight() * .4f) / z);
+            int c = mode == 1 ? cur : at((sy + getHeight() * .4f) / z); if (mode == 2 && c / 2 == cur / 2 && cur >= 0) c = cur; else if (mode == 2) c -= c % 2;
             if (c != cur) { cur = c; if (host != null) host.moved(c, dragging); }
         }
         invalidate(); pump();
     }
 
     // screen <-> page points
-    private float px(int p, float x) { return (x - book.sheets[p].x0) * k(p) * z - sx; }
-    private float py(int p, float y) { return (top[p] + (y - book.sheets[p].y0) * k(p)) * z - sy; }
-    private int pageAt(float y) { return at((sy + y) / z); }
+    private float px(int p, float x) { return (float) (((double) lef(p) + (x - book.sheets[p].x0) * k(p)) * z - sx); }
+    private float py(int p, float y) { return (float) ((top[p] + (y - book.sheets[p].y0) * k(p)) * z - sy); }
+    private int pageAt(float x, float y) { if (mode == 1) return cur; int i = at((sy + y) / z); return mode == 2 ? Math.min(book.sheets.length - 1, i - i % 2 + ((sx + x) / z > W + GAP / 2 ? 1 : 0)) : i; }
     private PointF pt(int p, float x, float y) {
-        Book.Sheet s = book.sheets[p]; float q = z * k(p);
-        return new PointF(Math.max(s.x0, Math.min(s.x0 + s.w, (x + sx) / q + s.x0)), Math.max(s.y0, Math.min(s.y0 + s.h, ((y + sy) / z - top[p]) / k(p) + s.y0)));
+        Book.Sheet s = book.sheets[p];
+        return new PointF(Math.max(s.x0, Math.min(s.x0 + s.w, (float) ((x + sx) / z - lef(p)) / k(p) + s.x0)), Math.max(s.y0, Math.min(s.y0 + s.h, (float) ((y + sy) / z - top[p]) / k(p) + s.y0)));
     }
     private RectF screen(int p, RectF r) { return new RectF(px(p, r.left), py(p, r.top), px(p, r.right), py(p, r.bottom)); }
 
@@ -209,8 +248,8 @@ final class Pv extends View {
         for (int i : new int[]{b + 1, a - 1}) if (i >= 0 && i < looks.length && wantBase(i)) { drawBase(i); return true; }
         return false;
     }
-    private int left(int i) { return Math.round(-sx); }
-    private int topOf(int i) { return Math.round(top[i] * z - sy); }
+    private int left(int i) { return (int) Math.round((double) lef(i) * z - sx); }
+    private int topOf(int i) { return (int) Math.round(top[i] * z - sy); }
     private boolean wantBase(int i) {
         Book.Sheet s = book.sheets[i]; Look l = look(i);
         return s.body != null && !l.fly && (l.base == null || l.ver != s.ver || Math.abs(l.s - baseScale(i)) > 1e-4f && !pinching);
@@ -276,7 +315,7 @@ final class Pv extends View {
         for (Cookie c : l.busy.values()) c.abort();
         looks[i] = null;
     }
-    private void clearAll() { for (int i = 0; i < looks.length; i++) forget(i); waits.clear(); hit = null; sel = null; pts = null; lines = null; found = new ArrayList<>(); foundAt = -1; old.clear(); bytes = 0; }
+    private void clearAll() { for (int i = 0; i < looks.length; i++) forget(i); waits.clear(); hit = null; sel = null; pts = null; lines = null; found = new ArrayList<>(); foundAt = -1; old.clear(); bytes = 0; grab = null; }
     boolean sharp() {
         if (book == null || working > 0) return false;
         for (int i = first(); i <= last(); i++) {
@@ -332,12 +371,16 @@ final class Pv extends View {
             }
             for (int n = 0; n < found.size(); n++) { Book.Found f = found.get(n); if (f.page == i) for (RectF r : f.boxes) { fill.setColor(n == foundAt ? 0x99FF8A00 : 0x66FFD23F); RectF v = screen(i, r); v.inset(-2, -2); c.drawRect(v, fill); } }
             if (sel != null && selPage == i) { fill.setColor(0x555B9BFF); for (RectF r : sel) c.drawRect(screen(i, r), fill); }
+            if (tool == EDIT || tool == MOVE) edges(c, i);
             for (Wait v : waits) if (v.page == i) shape(c, i, v.tool, v.pts, v.lines, v.color, v.width);
             if (pts != null && ptPage == i) shape(c, i, tool, pts, lines, color, wide(i));
+            for (Rule m : rules) if (m.page == i) rule(c, i, m.a, m.b);
             c.restore();
+            if (grab != null && grab.page == i) held(c, i);
             if (hit != null && hit.page == i) {
-                RectF v = screen(i, hit.box); v.offset(hx * q, hy * q); v.inset(-8, -8);
+                RectF v = screen(i, hitTo != null ? hitTo : hit.box); v.offset(hx * q, hy * q); v.inset(-8, -8);
                 pen.setStyle(Paint.Style.STROKE); pen.setColor(skin.accent); pen.setStrokeWidth(4); pen.setPathEffect(new DashPathEffect(new float[]{14, 9}, 0)); c.drawRoundRect(v, 8, 8, pen); pen.setPathEffect(null);
+                if (bends(hit.type)) knob(c, v.right, v.bottom);
             }
         }
         if (ruler) {
@@ -345,8 +388,8 @@ final class Pv extends View {
             fill.setColor(skin.canvas & 0xFFFFFF | 0xB8000000);
             c.drawRect(0, 0, getWidth(), mid - half, fill); c.drawRect(0, mid + half, getWidth(), getHeight(), fill);
         }
-        if (top[top.length - 1] * z > getHeight() * 1.5f && !playing) {              // where we are in the file
-            float d = getResources().getDisplayMetrics().density, all = top[top.length - 1] * z, len = Math.max(36 * d, getHeight() * getHeight() / all), y = sy / (all - getHeight()) * (getHeight() - len);
+        if (mode != 1 && top[top.length - 1] * z > getHeight() * 1.5f && !playing) {              // where we are in the file
+            float d = getResources().getDisplayMetrics().density; double all = top[top.length - 1] * z; float len = (float) Math.max(36 * d, getHeight() * (double) getHeight() / all), y = (float) (sy / (all - getHeight()) * (getHeight() - len));
             fill.setColor(skin.dim & 0xFFFFFF | 0x99000000); c.drawRoundRect(getWidth() - 5 * d, y, getWidth() - 2 * d, y + len, 2 * d, 2 * d, fill);
         }
     }
@@ -354,12 +397,20 @@ final class Pv extends View {
     private void shape(Canvas c, int p, int kind, List<PointF> m, RectF[] ls, int col, float wide) {
         float q = z * k(p);
         pen.setStrokeWidth(Math.max(2, wide * q)); pen.setStrokeCap(Paint.Cap.ROUND); pen.setStrokeJoin(Paint.Join.ROUND); pen.setColor(col); pen.setStyle(Paint.Style.STROKE);
-        if (kind == HL || kind == UNDER || kind == STRIKE) {
+        if (kind == MARKER || kind == HL && ls == null) {
+            if (m == null || m.size() < 2) return;
+            List<PointF> l = steady(m, wide); Path h = new Path(); h.moveTo(px(p, l.get(0).x), py(p, l.get(0).y)); for (PointF f : l) h.lineTo(px(p, f.x), py(p, f.y));
+            pen.setStrokeCap(Paint.Cap.BUTT); pen.setColor(col & 0xFFFFFF | 0x70000000); c.drawPath(h, pen); return;
+        }
+        if (kind == HL) {
+            Path h = new Path(); for (RectF r : ls) h.addRect(screen(p, r), Path.Direction.CW);         // in one go: lines that touch stay one even colour
+            fill.setColor(col & 0xFFFFFF | 0x70000000); c.drawPath(h, fill); return;
+        }
+        if (kind == UNDER || kind == STRIKE) {
             if (ls == null) return;
             for (RectF r : ls) {
                 RectF v = screen(p, r);
-                if (kind == HL) { fill.setColor(col & 0xFFFFFF | 0x70000000); c.drawRect(v, fill); }
-                else { float y = kind == UNDER ? v.bottom - v.height() * .1f : v.centerY(); pen.setStrokeWidth(Math.max(2, v.height() * .06f)); c.drawLine(v.left, y, v.right, y, pen); }
+                { float y = kind == UNDER ? v.bottom - v.height() * .1f : v.centerY(); pen.setStrokeWidth(Math.max(2, v.height() * .06f)); c.drawLine(v.left, y, v.right, y, pen); }
             }
             return;
         }
@@ -376,8 +427,46 @@ final class Pv extends View {
                 c.drawLine(ax, ay, bx, by, pen);
                 if (kind == ARROW) { double t = Math.atan2(by - ay, bx - ax); float n = Math.max(18, wide * q * 7); for (int k = -1; k <= 1; k += 2) c.drawLine(bx, by, (float) (bx - n * Math.cos(t + k * .45)), (float) (by - n * Math.sin(t + k * .45)), pen); }
                 break;
-            case SNIP: fill.setColor(skin.accent & 0xFFFFFF | 0x33000000); c.drawRect(r, fill); pen.setColor(skin.accent); pen.setStrokeWidth(5); c.drawRect(r, pen); break;
+            case ERASE: if (ptPage == p && pts == m) { fill.setColor(0x33E53935); c.drawRect(r, fill); pen.setColor(0xFFE53935); pen.setStrokeWidth(4); c.drawRect(r, pen); } else { fill.setColor(skin.sheet()); c.drawRect(r, fill); } break;
+            case MEASURE: rule(c, p, a, b); break;
+            case SNIP: case CROP: case MOVE: fill.setColor(skin.accent & 0xFFFFFF | 0x33000000); c.drawRect(r, fill); pen.setColor(skin.accent); pen.setStrokeWidth(5); c.drawRect(r, pen); break;
         }
+    }
+    private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
+    private void knob(Canvas c, float x, float y) { fill.setAntiAlias(true); fill.setColor(0xFFFFFFFF); c.drawCircle(x, y, dp(10), fill); fill.setColor(0xFF6A2BE0); c.drawCircle(x, y, dp(7.5f), fill); fill.setAntiAlias(false); }
+    static boolean bends(int type) { return type >= 3 && type <= 7 || type == 13 || type == 15; }
+    /** What can be tapped, once a tool for changing the page is chosen. */
+    private List<Edits.Part> parts(int i) {
+        final Book.Sheet s = book.sheets[i]; Object[] o = pieces.get(s); final int ver = s.ver;
+        if (o == null || (Integer) o[0] != ver) { final Object[] w = {ver, o == null ? null : o[1]}; pieces.put(s, w); book.parts(i, l -> { w[1] = l; invalidate(); }); o = w; }
+        @SuppressWarnings("unchecked") List<Edits.Part> l = (List<Edits.Part>) o[1]; return l;
+    }
+    private void edges(Canvas c, int i) {
+        List<Edits.Part> l = parts(i); if (l == null) return;
+        pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(dp(1)); pen.setColor(skin.accent & 0xFFFFFF | 0x77000000);
+        for (Edits.Part p : l) { if (tool == EDIT && p.kind != Edits.WORDS) continue; RectF v = screen(i, p.box); if (v.right < 0 || v.bottom < 0 || v.left > getWidth() || v.top > getHeight() || Math.max(v.width(), v.height()) < dp(5)) continue; v.inset(-2, -2); c.drawRect(v, pen); }
+    }
+    private void held(Canvas c, int i) {
+        RectF v = screen(i, grab.to);
+        if (grab.pic != null && !grab.to.equals(grab.from)) { pic.setAlpha(grab.busy ? 255 : 205); c.drawBitmap(grab.pic, null, v, pic); pic.setAlpha(255); }
+        v.inset(-5, -5); pen.setStyle(Paint.Style.STROKE); pen.setColor(skin.accent); pen.setStrokeWidth(dp(1.6f)); c.drawRect(v, pen);
+        if (!grab.busy) knob(c, v.right, v.bottom);
+    }
+    /** Picks up one thing: its picture follows the finger. */
+    void take(int page, RectF box, int kind) {
+        final Grab g = new Grab(); g.page = page; g.kind = kind; g.from = new RectF(box); g.to = new RectF(box); grab = g; ghost(g); invalidate(); host.grabbed(g);
+    }
+    void ghost(Grab g) {
+        final Book.Sheet s = book.sheets[g.page]; if (s.body == null || g.from.width() < .5f || g.from.height() < .5f) return;
+        float q = (float) Math.min(z * k(g.page), Math.sqrt(2.5e6 / (g.from.width() * g.from.height())));
+        job(s, q, Math.round((g.from.left - s.x0) * q), Math.round((g.from.top - s.y0) * q), Math.max(1, Math.round(g.from.width() * q)), Math.max(1, Math.round(g.from.height() * q)), null, b -> { if (grab == g) g.pic = b; });
+    }
+    private String length(PointF a, PointF b) { double mm = Math.hypot(a.x - b.x, a.y - b.y) / 72 * 25.4 * ratio; return mm >= 1000 ? String.format(Locale.US, "%,.3f m", mm / 1000) : String.format(Locale.US, "%,.1f mm", mm); }
+    private void rule(Canvas c, int p, PointF a, PointF b) {
+        float ax = px(p, a.x), ay = py(p, a.y), bx = px(p, b.x), by = py(p, b.y); double t = Math.atan2(by - ay, bx - ax); float n = dp(7), dx = (float) (-Math.sin(t) * n), dy = (float) (Math.cos(t) * n);
+        pen.setStyle(Paint.Style.STROKE); pen.setStrokeCap(Paint.Cap.ROUND); pen.setColor(0xFFE53935); pen.setStrokeWidth(dp(1.8f)); c.drawLine(ax, ay, bx, by, pen); c.drawLine(ax - dx, ay - dy, ax + dx, ay + dy, pen); c.drawLine(bx - dx, by - dy, bx + dx, by + dy, pen);
+        pen.setStyle(Paint.Style.FILL); pen.setTextSize(dp(14)); pen.setTextAlign(Paint.Align.CENTER); String s = length(a, b); float w = pen.measureText(s) / 2 + dp(8), mx = Math.max(w, Math.min(getWidth() - w, (ax + bx) / 2)), my = (ay + by) / 2 - dp(16);
+        fill.setColor(0xFFE53935); c.drawRoundRect(mx - w, my - dp(12), mx + w, my + dp(9), dp(8), dp(8), fill); pen.setColor(0xFFFFFFFF); c.drawText(s, mx, my + dp(3.5f), pen);
     }
     private static Path bump(float n) { Path p = new Path(); p.addArc(new RectF(0, -n * .5f, n * 1.4f, n * .5f), 180, 180); Path o = new Path(); new Paint() {{ setStyle(Style.STROKE); setStrokeWidth(2); }}.getFillPath(p, o); return o; }
 
@@ -390,23 +479,42 @@ final class Pv extends View {
         if (vel != null) { MotionEvent v = MotionEvent.obtain(e); vel.addMovement(v); v.recycle(); }
         pinch.onTouchEvent(e);
         if (selFrom == null && !carry && e.getPointerCount() == 1) taps.onTouchEvent(e);
-        if (act == MotionEvent.ACTION_POINTER_DOWN) { dropStroke(); carry = false; hx = hy = 0; dragging = true; moved = true; MotionEvent v = MotionEvent.obtain(e); v.setAction(MotionEvent.ACTION_CANCEL); taps.onTouchEvent(v); v.recycle(); }
-        boolean draws = tool >= HL && tool <= CLOUD || tool == SNIP;
+        if (act == MotionEvent.ACTION_POINTER_DOWN) { dropStroke(); drop(); dragging = true; moved = true; MotionEvent v = MotionEvent.obtain(e); v.setAction(MotionEvent.ACTION_CANCEL); taps.onTouchEvent(v); v.recycle(); }
+        boolean draws = tool >= HL && tool <= CLOUD || tool == SNIP || tool >= MOVE && tool <= MARKER;
         float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
         switch (act) {
             case MotionEvent.ACTION_DOWN:
+                if (mode == 2 && cur != pageAt(x, y)) { cur = pageAt(x, y); host.moved(cur, false); }
+                edge = (sx <= 1 ? 1 : 0) | (sx >= (double) span() * z - getWidth() - 1 ? 2 : 0) | (sy <= low() + 1 ? 4 : 0) | (sy >= high() - getHeight() - 1 ? 8 : 0); x0 = x; y0 = y;
+                if (tool == MOVE && grab != null) {
+                    if (grab.busy) break;
+                    RectF v = screen(grab.page, grab.to); was = new RectF(grab.to); grip = Math.hypot(x - v.right - 5, y - v.bottom - 5) < dp(26); v.inset(-dp(8), -dp(8)); lift = !grip && v.contains(x, y);
+                    if (grip || lift) break;
+                }
+                if (hit != null && tool == NONE && bends(hit.type)) { RectF v = screen(hit.page, hit.box); if (Math.hypot(x - v.right - 8, y - v.bottom - 8) < dp(26)) { grip = true; hitTo = new RectF(hit.box); break; } }
+                if (tool == MEASURE) { float near = dp(26); Rule best = null; boolean head = false;
+                    for (Rule m : rules) if (m.page >= first() && m.page <= last()) { double da = Math.hypot(px(m.page, m.a.x) - x, py(m.page, m.a.y) - y), db = Math.hypot(px(m.page, m.b.x) - x, py(m.page, m.b.y) - y); if (Math.min(da, db) < near) { near = (float) Math.min(da, db); best = m; head = da < db; } }
+                    if (best != null) { rules.remove(best); ptPage = best.page; pts = new ArrayList<>(Arrays.asList(head ? best.b : best.a, head ? best.a : best.b)); moved = true; invalidate(); break; } }
                 if (hit != null) { RectF v = screen(hit.page, hit.box); v.inset(-30, -30); carry = v.contains(x, y) && hit.type != 8 && hit.type != 9 && hit.type != 11; }
-                if (draws && !carry) { ptPage = pageAt(y); pts = new ArrayList<>(); pts.add(pt(ptPage, x, y)); lines = null; }
+                if (draws && !carry) { ptPage = pageAt(x, y); pts = new ArrayList<>(); pts.add(pt(ptPage, x, y)); lines = null; if (tool == HL) book.needText(ptPage, this::invalidate); }
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (e.getPointerCount() > 1) { focus(e, true); break; }
                 if (pinching) break;
                 if (selFrom != null) { selectTo(x, y); break; }
+                if (grip || lift) {
+                    if (!moved && Math.hypot(x - gx, y - gy) <= slop) break;
+                    moved = true; Book.Sheet o = book.sheets[lift || hitTo == null ? grab.page : hit.page];
+                    if (lift) { float q = z * k(grab.page), ax = inside((x - gx) / q, was.left, was.right, o.x0, o.x0 + o.w), ay = inside((y - gy) / q, was.top, was.bottom, o.y0, o.y0 + o.h); grab.to.set(was); grab.to.offset(ax, ay); }
+                    else if (hitTo != null) stretch(hit.box, hitTo, pt(hit.page, x, y), hit.type == 13 || hit.type == 15, points(hit.page, 6));
+                    else stretch(was, grab.to, pt(grab.page, x, y), true, points(grab.page, 6));
+                    invalidate(); break;
+                }
                 if (carry) { float q = z * k(hit.page); if (moved || Math.hypot(x - gx, y - gy) > slop) { moved = true; Book.Sheet o = book.sheets[hit.page]; hx = inside((x - gx) / q, hit.box.left, hit.box.right, o.x0, o.x0 + o.w); hy = inside((y - gy) / q, hit.box.top, hit.box.bottom, o.y0, o.y0 + o.h); invalidate(); } break; }
                 if (pts != null) {
                     PointF n = pt(ptPage, x, y);
-                    if (tool == PEN) { for (int h = 0; h < e.getHistorySize(); h++) pts.add(pt(ptPage, e.getHistoricalX(h), e.getHistoricalY(h))); pts.add(n); }
-                    else { if (pts.size() > 1) pts.set(1, n); else pts.add(n); if (tool <= STRIKE) lines = over(ptPage, pts.get(0), n); }
+                    if (tool == PEN || free()) { for (int h = 0; h < e.getHistorySize(); h++) pts.add(pt(ptPage, e.getHistoricalX(h), e.getHistoricalY(h))); pts.add(n); if (tool == HL) lines = over(ptPage, pts.get(0), n); }
+                    else { if (tool == MEASURE) { float ax = Math.abs(n.x - pts.get(0).x), ay = Math.abs(n.y - pts.get(0).y); if (ay < ax * .04f) n.y = pts.get(0).y; else if (ax < ay * .04f) n.x = pts.get(0).x; } if (pts.size() > 1) pts.set(1, n); else pts.add(n); if (tool <= STRIKE) lines = over(ptPage, pts.get(0), n); }
                     if (Math.hypot(x - gx, y - gy) > slop) moved = true;
                     invalidate(); break;
                 }
@@ -416,18 +524,46 @@ final class Pv extends View {
             case MotionEvent.ACTION_POINTER_UP: fx = Float.NaN; break;
             case MotionEvent.ACTION_UP:
                 if (selFrom != null) { selFrom = null; if (selText != null && selText.trim().length() > 0) host.selected(selText); else { sel = null; invalidate(); } }
+                else if (grip && hitTo != null) { grip = false; final RectF n = hitTo, o = new RectF(hit.box); hitTo = null; if (moved && !n.equals(o)) { final Book.Hit h = hit; h.box.set(n); book.change(h, m -> Book.place(m, o, n), false, null); } }
+                else if (grip || lift) { grip = lift = false; if (moved && !grab.to.equals(was)) { grab.busy = true; invalidate(); host.shifted(grab); } }
+                else if (tool == MOVE && !moved && !pinching && (grab == null || !grab.busy)) { pts = null; pickUp(x, y); }
                 else if (carry) { carry = false; if (moved && (hx != 0 || hy != 0)) { Book.Hit h = hit; float dx = hx, dy = hy; h.box.offset(dx, dy); hx = hy = 0; book.change(h, m -> Book.shift(m, dx, dy), false, null); } }
                 else if (pts != null) finish();
+                else if (mode == 1 && dragging && turn(x - x0, y - y0)) { /* another page */ }
                 else if (dragging && vel != null) {
                     vel.computeCurrentVelocity(1000, ViewConfiguration.get(getContext()).getScaledMaximumFlingVelocity());
-                    fling.fling(Math.round(sx), Math.round(sy), Math.round(-vel.getXVelocity()), Math.round(-vel.getYVelocity()), Math.min(0, Math.round(sx)), Math.max(0, Math.round(W * z - getWidth())), Math.min(0, Math.round(sy)), Math.max(0, Math.round(top[top.length - 1] * z - getHeight())));
+                    int ix = (int) Math.round(sx), iy = (int) Math.round(sy);
+                    fling.fling(ix, iy, Math.round(-vel.getXVelocity()), Math.round(-vel.getYVelocity()), Math.min(0, ix), Math.max(ix, (int) Math.round((double) span() * z - getWidth())), Math.min(iy, (int) Math.round(low())), Math.max(iy, (int) Math.round(high() - getHeight())));
                     postInvalidateOnAnimation();
                 }
                 // fall through
             case MotionEvent.ACTION_CANCEL:
-                if (act == MotionEvent.ACTION_CANCEL) { dropStroke(); selFrom = null; carry = false; hx = hy = 0; }
+                if (act == MotionEvent.ACTION_CANCEL) { dropStroke(); selFrom = null; drop(); }
                 dragging = false; fx = Float.NaN; if (vel != null) { vel.recycle(); vel = null; } pump();
         }
+        return true;
+    }
+    private int edge; private float x0, y0;
+    private void drop() { carry = false; hx = hy = 0; hitTo = null; if ((grip || lift) && grab != null) grab.to.set(was); grip = lift = false; }
+    /** The far corner follows the finger; the near one stays. */
+    private static void stretch(RectF o, RectF n, PointF f, boolean even, float least) {
+        float w = Math.max(least, f.x - o.left), h = Math.max(least, f.y - o.top);
+        if (even) { float g = Math.max(.02f, Math.max(w / Math.max(.1f, o.width()), h / Math.max(.1f, o.height()))); w = o.width() * g; h = o.height() * g; }
+        n.set(o.left, o.top, o.left + w, o.top + h);
+    }
+    private void pickUp(float x, float y) {
+        int p = pageAt(x, y); PointF q = pt(p, x, y); float tol = dp(7) / (z * k(p)); Edits.Part best = null; double area = 0; List<Edits.Part> l = parts(p);
+        if (l != null) for (Edits.Part t : l) { RectF b = new RectF(t.box); b.inset(-tol, -tol); double a = (double) b.width() * b.height(); if (b.contains(q.x, q.y) && (best == null || a < area)) { best = t; area = a; } }
+        if (best != null) take(p, best.box, best.kind); else { grab = null; invalidate(); host.grabbed(null); }
+    }
+    /** One page at a time: a pull past the edge brings the next one. */
+    private boolean turn(float dx, float dy) {
+        if (pinching) return false;
+        float far = dp(46); int d = 0;
+        if (Math.abs(dx) > Math.abs(dy) * 1.3f) { if (dx < -far && (edge & 2) != 0) d = 1; else if (dx > far && (edge & 1) != 0) d = -1; }
+        else if (dy < -far && (edge & 8) != 0) d = 1; else if (dy > far && (edge & 4) != 0) d = -1;
+        if (d == 0 || cur + d < 0 || cur + d >= book.sheets.length) return false;
+        goTo(cur + d, 0); if (d < 0) { sy = high(); clamp(); go(); }
         return true;
     }
     private VelocityTracker vel;
@@ -447,28 +583,33 @@ final class Pv extends View {
         List<PointF> p = pts; RectF[] l = lines; int pg = ptPage;
         pts = null; lines = null; invalidate();
         if (!moved || p.size() < 2) return;
-        if (tool == SNIP) {
+        if (tool == MEASURE) { Rule m = new Rule(); m.page = pg; m.a = p.get(0); m.b = p.get(1); if (Math.hypot(m.a.x - m.b.x, m.a.y - m.b.y) * z * k(pg) > dp(8)) rules.add(m); invalidate(); return; }
+        if (tool == SNIP || tool > EDIT && tool != MARKER) {
             RectF r = new RectF(Math.min(p.get(0).x, p.get(1).x), Math.min(p.get(0).y, p.get(1).y), Math.max(p.get(0).x, p.get(1).x), Math.max(p.get(0).y, p.get(1).y));
-            if (r.width() > 2 && r.height() > 2) host.snipped(pg, r);
+            if (r.width() <= 2 || r.height() <= 2) return;
+            if (tool == SNIP) host.snipped(pg, r); else if (tool == MOVE) take(pg, r, Edits.AREA);
+            else { if (tool == ERASE) { Wait w = new Wait(); w.tool = tool; w.page = pg; w.pts = p; w.ver = -1; waits.add(w); } host.boxed(tool, pg, r); }
             return;
         }
-        if (tool <= STRIKE && (l == null || l.length == 0)) return;
+        if (tool == HL && l == null || tool == MARKER) p = steady(p, wide(pg)); else if (tool <= STRIKE && (l == null || l.length == 0)) return;
         Wait w = new Wait(); w.tool = tool; w.page = pg; w.color = color; w.width = wide(pg); w.pts = p; w.lines = l;
         waits.add(w);
         w.ver = -1;
-        if (tool <= STRIKE) host.marked(tool, pg, l); else host.drawn(tool, pg, p);
+        if (tool <= STRIKE && l != null) host.marked(tool, pg, l); else host.drawn(tool == HL ? MARKER : tool, pg, p, w.width);
     }
     /** The change for the oldest waiting line on this page is now in the page. */
     void landed(int page) { for (Wait w : waits) if (w.page == page && w.ver < 0) { w.ver = book.sheets[page].ver; break; } settleWaits(); go(); }
 
-    private void place(float x, float y) { int p = pageAt(y); host.placed(tool, p, pt(p, x, y)); }
+    private void place(float x, float y) { int p = pageAt(x, y); host.placed(tool, p, pt(p, x, y)); }
     private void tap(float x, float y) {
         if (tool != NONE) return;
         if (sel != null) { sel = null; selText = null; invalidate(); host.selected(null); return; }
-        int p = pageAt(y); PointF q = pt(p, x, y);
+        int p = pageAt(x, y); PointF q = pt(p, x, y);
         if (hit != null) { hit = null; invalidate(); host.picked(null); return; }
-        book.hit(p, q.x, q.y, 6 / (z * k(p)) * getResources().getDisplayMetrics().density, h -> { hit = h; invalidate(); if (h != null) host.picked(h); else { host.link(p, q.x, q.y); host.tapped(); } });
+        book.field(p, q.x, q.y, f -> { if (f != null && !calm) host.fill(f); else find(p, q); });
     }
+    boolean calm;          // calm: only reading, boxes are not filled in
+    void find(int p, PointF q) { book.hit(p, q.x, q.y, 6 / (z * k(p)) * getResources().getDisplayMetrics().density, h -> { hit = h; invalidate(); if (h != null) host.picked(h); else { host.link(p, q.x, q.y); host.tapped(); } }); }
 
     // ---- text ----------------------------------------------------------------
     private int selA;
@@ -480,13 +621,14 @@ final class Pv extends View {
         float reach = points(p, 14);
         int i = t == null ? -1 : t.near(a.x, a.y, reach), j = i < 0 ? -1 : t.near(b.x, b.y, 1e6f);
         if (j >= 0) return t.boxes(t.words(i, j));
+        if (tool == HL) return null;
         if (way.height() < points(p, 16)) { float m = way.centerY(), h = points(p, 8); way.top = m - h; way.bottom = m + h; }
         return new RectF[]{way};
     }
     /** A mark cannot be pulled off its page, where nobody could reach it again. */
     private static float inside(float d, float a, float b, float lo, float hi) { return b - a > hi - lo ? 0 : a + d < lo ? lo - a : b + d > hi ? hi - b : d; }
     private void startSelect(float x, float y) {
-        int p = pageAt(y); Letters t = book.sheets[p].text;
+        int p = pageAt(x, y); Letters t = book.sheets[p].text;
         if (t == null) { book.needText(p, () -> {}); return; }
         PointF q = pt(p, x, y);
         int i = t.near(q.x, q.y, 16 * getResources().getDisplayMetrics().density / (z * k(p)));
@@ -516,7 +658,7 @@ final class Pv extends View {
             if (last != 0 && !pinching && !dragging && fling.isFinished()) {
                 carryY += lineGap() * z / lineSec * Math.min(.1f, (now - last) / 1e9f);
                 int n = (int) carryY;
-                if (n > 0) { carryY -= n; float was = sy; sy += n; clamp(); if (sy == was) { playing = false; host.moved(cur, false); return; } go(); }
+                if (n > 0) { carryY -= n; double b4 = sy; sy += n; clamp(); if (sy == b4) { if (mode == 1 && cur < book.sheets.length - 1) { goTo(cur + 1, 0); last = now; postOnAnimation(this); return; } playing = false; host.moved(cur, false); return; } go(); }
             }
             last = now;
             postOnAnimation(this);

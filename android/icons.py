@@ -13,6 +13,10 @@ I = dict(
     check="M5 12.500l4.500 4.500L19 7", close="M6 6l12 12 M18 6L6 18", play="M8 5l11 7-11 7z", pause="M9 5v14 M15 5v14", plus="M12 5v14 M5 12h14", minus="M5 12h14", ruler="M5 5h14 M5 19h14 M3 10h18v4H3z",
     up="M6 15l6-6 6 6", down="M6 9l6 6 6-6", trash="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5", save="M5 4h11l3 3v13H5z M8 4v5h7V4 M8 20v-6h8v6", print="M7 9V4h10v5 M7 17H4V9h16v8h-3 M7 14h10v6H7z",
     image="M4 5h16v14H4z M4 16l5-5 4 4 2-2 5 5 M15.500 9v.01", rotate="M19 12a7 7 0 1 1-2-5 M17.500 3v4.500H13", page="M6 3h8l4 4v14H6z M14 3v4h4", copy="M9 9h11v11H9z M15 9V4H4v11h5",
+    edit="M4 6V4h11v2 M9.500 4v13 M7.500 17h4 M13 20l1-3.500 5.500-5.500 2.500 2.500-5.500 5.500z", move="M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3", erase="M8.500 20l-5-5 10-11 7 6.500-8.500 9.500z M8.500 9.500l7 6.500 M8.500 20H21",
+    measure="M3 8h18v8H3z M7 8v3 M11 8v4 M15 8v3 M19 8v0", crop="M7 2v15h15 M2 7h15v15", pages="M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z", lock="M6 11h12v9H6z M8.500 11V8a3.500 3.500 0 0 1 7 0v3 M12 14.500v2",
+    number="M6 3h12v18H6z M10.500 16l1.500-1.300V18", stamp="M5 20L19 4 M4 9l5-5 M15 20l5-5", list="M9 6h11 M9 12h11 M9 18h11 M4.500 6v.01 M4.500 12v.01 M4.500 18v.01", flat="M12 4l9 4.500-9 4.500-9-4.500z M3 13l9 4.500 9-4.500", views="M4 4h7v16H4z M13 4h7v16h-7z",
+    words="M6 3h8l4 4v14H6z M9 11h6 M9 14h6 M9 17h4", add="M6 3h8l4 4v14H6z M12 10v7 M8.500 13.500h7", apart="M4 4h9v12H4z M16 12h5 M18.500 9.500L21 12l-2.500 2.500 M7 20h9", all="M4 7l3 3 4-5 M4 16l3 3 4-5 M14 8h6 M14 17h6", get="M12 4v11 M8 11.500l4 4 4-4 M5 19.500h14",
     moon="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z")
 for n, d in I.items():
     with open(f"{HERE}/res/drawable/ic_{n}.xml", "w", encoding="utf8") as f:

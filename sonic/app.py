@@ -38,7 +38,7 @@ FLOWS = ("scroll", "single", "two", "scroll2")
 PAPERS = (("white", "Normal", "عادي"), ("cream", "Warm, easy on the eyes", "مصفر مريح للعين"), ("grey", "Soft grey", "رمادي هادي"),
           ("night", "Night", "ليلي"), ("black", "Black, for a dark room", "أسود للأوضة الضلمة"))
 SECS = (30, 20, 15, 10, 7, 5, 3, 2, 1)          # scrolling by itself: a new line every ...
-MARKS = ["hl", "underline", "strike"]
+MARKS = ["hl", "marker", "underline", "strike"]
 TOOLS = {"select", "hand", "edit", "move", "text", "erase", "note", "snip", "measure", "crop", *SHAPES, *MARKS}
 OPENABLE = "PDF, images (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp *.xps *.epub)"
 
@@ -669,16 +669,16 @@ class Ribbon(QWidget):
     """Tools on top, sorted into tabs, all in one thin line: the tab names, then the tools of the open tab."""
     TABS = [("file", "File", "ملف", "open save saveas print | merge compress | protect unprotect"),
             ("edit", "Edit", "تعديل", "edit move | text image sign | erase crop"),
-            ("review", "Review", "مراجعة", "hl underline strike | rect cloud ellipse arrow line pen | note snip | measure compare"),
+            ("review", "Review", "مراجعة", "hl marker underline strike | rect cloud ellipse arrow line pen | note snip | measure compare"),
             ("pages", "Pages", "صفحات", "pages | insert blank delpage | rotate rotall | extract splitall | stamp"),
-            ("export", "Export", "تصدير", "images snip totext | lastout | flatten"),
+            ("export", "Export", "تصدير", "images snip totext | ocr | lastout | flatten"),
             ("view", "View", "عرض", "scroll single two scroll2 | fitw fitp actual | read paper window | settings keys about | lang")]
     SHORT = dict(scroll=("Continuous", "ورا بعض"), single=("One page", "صفحة"), two=("Two pages", "صفحتين"), scroll2=("Two, scrolling", "صفحتين ورا بعض"),
                  read=("Read", "قراءة"), paper=("Page colour", "لون الصفحة"), window=("Own window", "شباك لوحده"), move=("Move", "نقل عنصر"), compress=("Shrink", "تصغير"), protect=("Password", "كلمة سر"), unprotect=("Unlock", "شيل كلمة السر"), image=("Picture", "صورة"),
-                 cloud=("Cloud", "سحابة"), underline=("Underline", "خط تحت"), strike=("Strike", "شطب"), snip=("Snip", "قص صورة"), measure=("Measure", "قياس"),
+                 marker=("Marker", "قلم هايلايت"), cloud=("Cloud", "سحابة"), underline=("Underline", "خط تحت"), strike=("Strike", "شطب"), snip=("Snip", "قص صورة"), measure=("Measure", "قياس"),
                  compare=("Compare", "مقارنة"), pages=("Panel", "اللوحة"), rotate=("Rotate", "لف"), rotall=("Rotate all", "لف الكل"), insert=("From file", "من ملف"),
                  blank=("Blank", "فاضية"), delpage=("Delete", "مسح"), extract=("Extract", "استخراج"), splitall=("Split", "تقسيم"), stamp=("Numbers", "ترقيم"),
-                 images=("As picture", "كصورة"), totext=("As text", "كنص"), lastout=("Last saved file", "آخر ملف اتحفظ"), flatten=("Flatten comments", "تثبيت التعليقات"), about=("About", "عن البرنامج"),
+                 images=("As picture", "كصورة"), totext=("As text", "كنص"), ocr=("Read scanned file", "اقرا كلام السكان"), lastout=("Last saved file", "آخر ملف اتحفظ"), flatten=("Flatten comments", "تثبيت التعليقات"), about=("About", "عن البرنامج"),
                  merge=("Merge", "دمج"), crop=("Crop", "قص الحواف"))
 
     def __init__(self, main):
@@ -835,8 +835,8 @@ class Caps(QFrame):
                 fn((q.redF(), q.greenF(), q.blueF()))
         self.h.addWidget(btn("plus", T("Other colour", "لون تاني"), custom, size=12))
 
-    def widths(self, cur, fn):
-        for w in (1, 2, 4):
+    def widths(self, cur, fn, sizes=(1, 2, 4), looks=(1.3, 2.2, 4)):
+        for w, look in zip(sizes, looks):
             b = QToolButton()
             b.setCheckable(True)
             b.setChecked(abs(cur - w) < .01)
@@ -844,7 +844,7 @@ class Caps(QFrame):
             pm.fill(Qt.transparent)
             p = QPainter(pm)
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor(theme.C["text"]), w * .9 + .4, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(QColor(theme.C["text"]), look, Qt.SolidLine, Qt.RoundCap if look < 5 else Qt.FlatCap))
             p.drawLine(2, 9, 16, 9)
             p.end()
             b.setIcon(QIcon(pm))
@@ -955,7 +955,11 @@ class Caps(QFrame):
         elif tool in MARKS:
             self.variants(MARKS, tool)
             self.sep()
-            self.colors(S[tool]["color"], lambda c: style(color=c))
+            free = ("hl", "marker")                        # one pen, two ways to use it
+            self.colors(S[tool]["color"], lambda c: [S[k].update(color=c) for k in (free if tool in free else (tool,))] and style(color=c))
+            if tool in free:
+                self.sep()
+                self.widths(S[tool]["width"], lambda w: [S[k].update(width=w) for k in free] and style(width=w), (10, 18, 32), (3, 6, 10))
         elif tool == "text":
             self.text_controls(S["text"], style)
             self.sep()
@@ -1440,7 +1444,7 @@ class Main(QMainWindow):
 
     def load_styles(self):
         self.styles = {k: {"color": RED, "width": 2} for k in SHAPES}
-        self.styles.update(hl={"color": YEL}, underline={"color": (.07, .45, .9)}, strike={"color": RED}, note={"color": (1, .75, .1)},
+        self.styles.update(hl={"color": YEL, "width": 18}, marker={"color": YEL, "width": 18}, underline={"color": (.07, .45, .9)}, strike={"color": RED}, note={"color": (1, .75, .1)},
                            measure={"ratio": 100},
                            text={"family": "Dubai" if "Dubai" in theme.writing_fonts() else "Segoe UI", "size": 14, "color": (.08, .08, .08),
                                  "bold": False, "italic": False})
@@ -1468,6 +1472,7 @@ class Main(QMainWindow):
             ("image", "image", g_edit, "Add a picture", "إضافة صورة", "", self.pick_image, "photo logo"),
             ("sign", "sign", g_edit, "Signature", "توقيع", "", self.sign, "امضاء"),
             ("hl", "hl", g_rev, "Highlight", "هايلايت", "H", tool("hl"), "تظليل marker"),
+            ("marker", "marker", g_rev, "Highlighter pen, drawn by hand", "قلم هايلايت بإيدك", "", tool("marker"), "تظليل highlight marker free حر"),
             ("rect", "box", g_rev, "Box", "بوكس", "B", tool("rect"), "مربع مستطيل rectangle"),
             ("cloud", "cloud", g_rev, "Revision cloud", "سحابة مراجعة", "C", tool("cloud"), "كلاود"),
             ("arrow", "arrow", g_rev, "Arrow", "سهم", "A", tool("arrow"), ""),
@@ -1501,6 +1506,7 @@ class Main(QMainWindow):
             ("images", "picture", g_conv, "Export as picture (300 / 600 / 1200 DPI)", "تصدير كصورة (300 / 600 / 1200 DPI)", "Ctrl+E", self.to_images, "image photo png jpg jpeg tiff convert density فوتو تحويل صور"),
             ("lastout", "open", g_conv, "Show my last saved file", "وريني آخر ملف حفظته", "", self.last_out, "where folder find lost فين مكان فولدر"),
             ("totext", "txt", g_conv, "Convert to text file", "تحويل لملف نصي", "", self.to_text, "txt"),
+            ("ocr", "scan", g_conv, "Read the words in a scanned file (OCR)", "قراءة الكلام من ملف سكان (OCR)", "", self.read_words, "ocr scan scanned recognize searchable photo سكانر مصور مسح ضوئي او سي ار نص بحث نسخ صورة"),
             ("compress", "compress", g_conv, "Make file smaller", "تصغير حجم الملف", "", self.compress, "ضغط compress"),
             ("flatten", "flatten", g_conv, "Merge comments into the page", "تثبيت التعليقات في الصفحة", "", one(lambda t: t.op("flatten")), "flatten"),
             ("protect", "lock", g_conv, "Add a password", "كلمة سر للملف", "", self.protect, "حماية"),
@@ -2451,15 +2457,25 @@ class Main(QMainWindow):
             t.open(recovered=src)
         self.toast(T("Something went wrong and was repaired. Your last changes are still here.", "حصلت مشكلة واتصلّحت، وتعديلاتك موجودة."))
 
-    def job(self, name, args, title, done):
-        self.toast(title, None, (0, 0))
+    def job(self, name, args, title, done, stop=False):
+        """stop: long work, with a button to give it up."""
+        off = []
+
+        def end():
+            off.append(1)
+            if w.jobs:
+                w.proc.terminate()
+        act = (T("Stop", "وقّف"), end) if stop else None
+        self.toast(title, act, (0, 0))
         self.busy += 1
 
         def cb(r, err):
             self.busy -= 1
             self.toast_.hide()
+            if off:
+                return self.toast(T("Stopped. Nothing was changed.", "وقف، ومفيش حاجة اتغيّرت."))
             self.explain(err) if err else done(r)
-        self.jobs.run(name, args, cb, lambda i, n: self.toast(f"{title} {i} / {n}", None, (i, n)))
+        w = self.jobs.run(name, args, cb, lambda i, n: off or self.toast(f"{title} {i} / {n}", act, (i, n)))
 
     def saved_card(self, path, shot=None, note="", many=0):
         """Every new file ends here: what it is called, where it went, and buttons to open it or its folder."""
@@ -2646,6 +2662,38 @@ class Main(QMainWindow):
         f, _ = QFileDialog.getSaveFileName(self, "", t.out(".txt"), "Text (*.txt)")
         if f:
             t.snapshot(lambda s: self.job("to_text", {"file": s["file"], "dst": f}, T("Converting", "بيحوّل"), lambda r: self.saved_card(f)))
+
+    def read_words(self):
+        """The whole file at once: afterwards it can be searched and copied like any other."""
+        from . import ocr
+        t = self.tab()
+        if t.info.get("locked"):
+            return self.explain("locked")
+        try:
+            have = ocr.languages()
+        except (OSError, subprocess.SubprocessError):
+            have = []
+        d = D.ReadDialog(self, have, len(t.view.pages))
+        if not d.exec() or not have:
+            return
+
+        def done(r):
+            if not r["pages"]:
+                return self.toast(T("No words to add. The pages already have text, or there is nothing to read.", "مفيش كلام يتضاف. الصفحات فيها كلام أصلاً، أو مفيش فيها حاجة تتقري."))
+            if t not in self.all_tabs():
+                return
+            n = len(r["pages"])
+            t.op("add_words", pages={order[int(i)]: b for i, b in r["pages"].items()},
+                 _done=lambda _: self.toast(T(f"{r['words']} words read in {n} " + ("page" if n == 1 else "pages") + ". You can search and copy now.",
+                                              f"اتقرا {r['words']} كلمة في {n} " + ("صفحات" if 3 <= n <= 10 else "صفحة") + ". دلوقتي تقدر تدوّر وتنسخ."),
+                                            (T("Find", "دوّر"), self.find.open_)))
+        order = []
+
+        def go(s):
+            order[:] = s["order"]
+            self.job("read_words", {"file": s["file"], "all": d.which.currentData(), "langs": ocr.choose(have, d.lang.currentData() if d.lang else "both")},
+                     T("Reading the words", "بيقرا الكلام"), done, stop=True)
+        t.snapshot(go)
 
     def compress(self):
         t = self.tab()

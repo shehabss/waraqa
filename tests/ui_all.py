@@ -27,10 +27,10 @@ def saved(k, name):
 w.open_files([src]); until(lambda: v().pages and v().cache[v().pages[0].uid].text, 10); v().fit("page"); wait(.3); c = lambda: v().cache[v().pages[v().cur].uid]
 # tools that wait for the mouse
 for k, a, b in (("rect", (80, 380), (160, 400)), ("cloud", (200, 540), (330, 640)), ("ellipse", (240, 660), (300, 700)), ("arrow", (400, 560), (480, 620)), ("line", (400, 640), (480, 700)), ("pen", (400, 720), (470, 760)),
-                ("hl", (62, 416), (150, 417)), ("underline", (62, 416), (150, 417)), ("strike", (62, 416), (150, 417))):
+                ("hl", (62, 416), (150, 417)), ("marker", (62, 470), (200, 471)), ("underline", (62, 416), (150, 417)), ("strike", (62, 416), (150, 417))):
     changes(k, lambda: drag(P(0, *a), P(0, *b)))
 D.NoteDialog.exec = lambda self: self.e.setPlainText("check this") or 1; changes("note", lambda: QTest.mouseClick(v().viewport(), Qt.LeftButton, Qt.NoModifier, P(0, 500, 300)))
-n = len(c().items); check("ten marks on the page", n == 10, n)
+n = len(c().items); check("eleven marks on the page", n == 11, n)
 go("text"); QTest.mouseClick(v().viewport(), Qt.LeftButton, Qt.NoModifier, P(0, 300, 720)); wait(.1); check("text", v().editor is not None); v().editor.setPlainText("hello"); v().editor.finish(); check("text lands", until(lambda: len(c().items) == n + 1, 5))
 go("edit"); QTest.mouseClick(v().viewport(), Qt.LeftButton, Qt.NoModifier, P(0, 90, 55)); wait(.15); check("edit", v().editor is not None); v().editor and (v().editor.setPlainText("New title"), v().editor.finish()); check("edit lands", until(lambda: "New title" in doc()[0].get_text(), 5))
 go("move"); until(lambda: v().objs.get(v().pages[0].uid, (0, []))[1], 5); n0 = state(); drag(P(0, 370, 150), P(0, 400, 230)); check("move", until(lambda: state() > n0, 5)); until(lambda: v().ghost is None, 5)
@@ -72,6 +72,7 @@ until(lambda: w.card.isVisible() and os.path.normcase(os.path.abspath(st.value("
 w.actions_["unprotect"].setEnabled(True); w.tab().info["encrypted"] = True; saved("unprotect", "_open.pdf")
 opened.append(S + "/eng/in90.pdf"); go("open"); check("open", until(lambda: w.tab() and w.tab().name == "in90.pdf" and w.tab().ready, 5))
 D.PrintDialog.exec = lambda self: tried.update(printdlg=1) or 0; go("print"); check("print opens its window", tried.get("printdlg"))
+D.ReadDialog.exec = lambda self: tried.update(readdlg=1) or 0; go("ocr"); check("reading a scan opens its window", tried.get("readdlg"))
 missed = [k for k, a in w.actions_.items() if k not in tried]; check("no command left out", not missed, missed)
 # closing in the middle of a job
 w.busy = 1; asks = []; A.QMessageBox.exec = lambda self: asks.append(self.text()) or 0; w.close(); check("warns before losing a job", asks and w.isVisible()); w.busy = 0

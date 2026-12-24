@@ -1,8 +1,9 @@
 """Builds "Waraqa.apk" with Google's own tools and nothing else. Tools live in C:/AndroidTools (Java, Android SDK, MuPDF for Android)."""
-import glob, os, secrets, shutil, struct, subprocess, sys, zipfile
+import glob, os, re, secrets, shutil, struct, subprocess, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); A = "C:/AndroidTools"; OUT = A + "/build"
 JDK = glob.glob(A + "/jdk/jdk-*")[0]; BT = A + "/sdk/build-tools/36.1.0"; PLAT = A + "/sdk/platforms/android-36/android.jar"; JAR = A + "/aar/classes.jar"
 ABIS = ("arm64-v8a", "x86_64") if "--emulator" in sys.argv else ("arm64-v8a",)
+VERSION = re.search(r'VERSION = "([\d.]+)"', open(HERE + "/src/com/waraqa/pdf/Main.java", encoding="utf8").read())[1]
 env = {**os.environ, "JAVA_HOME": JDK, "PATH": JDK + "/bin;" + os.environ["PATH"]}
 
 
@@ -39,7 +40,7 @@ def thin_lines(path, abi):
 
 shutil.rmtree(OUT, ignore_errors=True); [os.makedirs(f"{OUT}/{d}") for d in ("gen", "cls", "dex")]
 run(BT + "/aapt2.exe", "compile", "--dir", HERE + "/res", "-o", OUT + "/res.zip")
-run(BT + "/aapt2.exe", "link", "-I", PLAT, "--manifest", HERE + "/AndroidManifest.xml", "--java", OUT + "/gen", "-o", OUT + "/a.apk", "--version-code", "1", "--version-name", "1.0", OUT + "/res.zip")
+run(BT + "/aapt2.exe", "link", "-I", PLAT, "--manifest", HERE + "/AndroidManifest.xml", "--java", OUT + "/gen", "-o", OUT + "/a.apk", "--version-code", str(sum(int(n) * 100 ** (2 - i) for i, n in enumerate(VERSION.split(".")))), "--version-name", VERSION, OUT + "/res.zip")
 src = glob.glob(HERE + "/src/**/*.java", recursive=True) + glob.glob(OUT + "/gen/**/*.java", recursive=True)
 run(JDK + "/bin/javac.exe", "-encoding", "UTF-8", "-source", "11", "-target", "11", "-nowarn", "-Xlint:-options", "-cp", PLAT + ";" + JAR, "-d", OUT + "/cls", *src)
 run(JDK + "/bin/jar.exe", "cf", OUT + "/app.jar", "-C", OUT + "/cls", ".")

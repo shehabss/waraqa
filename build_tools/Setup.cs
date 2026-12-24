@@ -2,10 +2,10 @@
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Drawing.Drawing2D;
 using System.IO; using System.IO.Compression; using System.Reflection; using System.Threading; using System.Windows.Forms; using Microsoft.Win32;
 using System.Runtime.InteropServices;
-[assembly: AssemblyTitle("Waraqa Setup")] [assembly: AssemblyProduct("Waraqa")] [assembly: AssemblyVersion("1.9.0.0")] [assembly: AssemblyCompany("Shehab Ismail")]
+[assembly: AssemblyTitle("Waraqa Setup")] [assembly: AssemblyProduct("Waraqa")] [assembly: AssemblyVersion("1.10.0.0")] [assembly: AssemblyCompany("Shehab Ismail")]
 
 static class Core {
-  public const string Version = "1.9.0", Author = "Shehab Ismail", AuthorAr = "شهاب اسماعيل";
+  public const string Version = "1.10.0", Author = "Shehab Ismail", AuthorAr = "شهاب اسماعيل";
   // Prog keeps the id from before the rename: people who made the program their default for PDF keep that choice
   public const string Name = "Waraqa", Prog = "SonicPDF.Document", OldName = "Sonic PDF", OldKey = "SonicPDF";
   public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", Name);

@@ -26,7 +26,7 @@ public class Files extends ContentProvider {
         try { File f = file(u); c.addRow(new Object[]{f.getName(), f.length()}); } catch (FileNotFoundException e) { /* empty */ }
         return c;
     }
-    @Override public String getType(Uri u) { String n = String.valueOf(u.getLastPathSegment()); return n.endsWith(".png") ? "image/png" : "application/pdf"; }
+    @Override public String getType(Uri u) { String n = String.valueOf(u.getLastPathSegment()); return n.endsWith(".png") ? "image/png" : n.endsWith(".txt") ? "text/plain" : "application/pdf"; }
     @Override public Uri insert(Uri u, ContentValues v) { return null; }
     @Override public int delete(Uri u, String s, String[] a) { return 0; }
     @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
