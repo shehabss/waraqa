@@ -31,6 +31,7 @@ for k, a, b in (("rect", (80, 380), (160, 400)), ("cloud", (200, 540), (330, 640
     changes(k, lambda: drag(P(0, *a), P(0, *b)))
 D.NoteDialog.exec = lambda self: self.e.setPlainText("check this") or 1; changes("note", lambda: QTest.mouseClick(v().viewport(), Qt.LeftButton, Qt.NoModifier, P(0, 500, 300)))
 n = len(c().items); check("eleven marks on the page", n == 11, n)
+k = state(); go("rub"); drag(P(0, 430, 710), P(0, 440, 770)); check("rub", until(lambda: state() > k and w.tab().can_undo == "rub", 5)); n = len(c().items)
 go("text"); QTest.mouseClick(v().viewport(), Qt.LeftButton, Qt.NoModifier, P(0, 300, 720)); wait(.1); check("text", v().editor is not None); v().editor.setPlainText("hello"); v().editor.finish(); check("text lands", until(lambda: len(c().items) == n + 1, 5))
 go("edit"); QTest.mouseClick(v().viewport(), Qt.LeftButton, Qt.NoModifier, P(0, 90, 55)); wait(.15); check("edit", v().editor is not None); v().editor and (v().editor.setPlainText("New title"), v().editor.finish()); check("edit lands", until(lambda: "New title" in doc()[0].get_text(), 5))
 go("move"); until(lambda: v().objs.get(v().pages[0].uid, (0, []))[1], 5); n0 = state(); drag(P(0, 370, 150), P(0, 400, 230)); check("move", until(lambda: state() > n0, 5)); until(lambda: v().ghost is None, 5)

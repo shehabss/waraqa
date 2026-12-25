@@ -39,7 +39,8 @@ PAPERS = (("white", "Normal", "عادي"), ("cream", "Warm, easy on the eyes", "
           ("night", "Night", "ليلي"), ("black", "Black, for a dark room", "أسود للأوضة الضلمة"))
 SECS = (30, 20, 15, 10, 7, 5, 3, 2, 1)          # scrolling by itself: a new line every ...
 MARKS = ["hl", "marker", "underline", "strike"]
-TOOLS = {"select", "hand", "edit", "move", "text", "erase", "note", "snip", "measure", "crop", *SHAPES, *MARKS}
+RUBS = ["rub", "erase"]                          # the eraser for what was drawn; the box that takes things out of the page itself
+TOOLS = {"select", "hand", "edit", "move", "text", *RUBS, "note", "snip", "measure", "crop", *SHAPES, *MARKS}
 OPENABLE = "PDF, images (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp *.xps *.epub)"
 
 
@@ -182,6 +183,13 @@ class Tab(QWidget):
             if _done:
                 _done(r)
         self.main.engine.call(name, self.did, args, cb)
+
+    def rubbed(self, hit):
+        """The eraser found nothing: say once what it is for."""
+        if not hit and not self.main.told_rub:
+            self.main.told_rub = True
+            self.main.toast(T("The eraser rubs out what you drew. To take something out of the page itself, use Erase.",
+                              "الاستيكة بتمسح اللي رسمته إنت. عشان تمسح حاجة من الصفحة نفسها استخدم مسح."), (T("Erase", "مسح"), lambda: self.main.set_tool("erase")))
 
     def undo(self):
         self.view.editor and self.view.editor.finish(False)
@@ -669,13 +677,13 @@ class Ribbon(QWidget):
     """Tools on top, sorted into tabs, all in one thin line: the tab names, then the tools of the open tab."""
     TABS = [("file", "File", "ملف", "open save saveas print | merge compress | protect unprotect"),
             ("edit", "Edit", "تعديل", "edit move | text image sign | erase crop"),
-            ("review", "Review", "مراجعة", "hl marker underline strike | rect cloud ellipse arrow line pen | note snip | measure compare"),
+            ("review", "Review", "مراجعة", "hl marker underline strike | rect cloud ellipse arrow line pen | rub | note snip | measure compare"),
             ("pages", "Pages", "صفحات", "pages | insert blank delpage | rotate rotall | extract splitall | stamp"),
             ("export", "Export", "تصدير", "images snip totext | ocr | lastout | flatten"),
             ("view", "View", "عرض", "scroll single two scroll2 | fitw fitp actual | read paper window | settings keys about | lang")]
     SHORT = dict(scroll=("Continuous", "ورا بعض"), single=("One page", "صفحة"), two=("Two pages", "صفحتين"), scroll2=("Two, scrolling", "صفحتين ورا بعض"),
                  read=("Read", "قراءة"), paper=("Page colour", "لون الصفحة"), window=("Own window", "شباك لوحده"), move=("Move", "نقل عنصر"), compress=("Shrink", "تصغير"), protect=("Password", "كلمة سر"), unprotect=("Unlock", "شيل كلمة السر"), image=("Picture", "صورة"),
-                 marker=("Marker", "قلم هايلايت"), cloud=("Cloud", "سحابة"), underline=("Underline", "خط تحت"), strike=("Strike", "شطب"), snip=("Snip", "قص صورة"), measure=("Measure", "قياس"),
+                 marker=("Marker", "قلم هايلايت"), rub=("Eraser", "استيكة"), cloud=("Cloud", "سحابة"), underline=("Underline", "خط تحت"), strike=("Strike", "شطب"), snip=("Snip", "قص صورة"), measure=("Measure", "قياس"),
                  compare=("Compare", "مقارنة"), pages=("Panel", "اللوحة"), rotate=("Rotate", "لف"), rotall=("Rotate all", "لف الكل"), insert=("From file", "من ملف"),
                  blank=("Blank", "فاضية"), delpage=("Delete", "مسح"), extract=("Extract", "استخراج"), splitall=("Split", "تقسيم"), stamp=("Numbers", "ترقيم"),
                  images=("As picture", "كصورة"), totext=("As text", "كنص"), ocr=("Read scanned file", "اقرا كلام السكان"), lastout=("Last saved file", "آخر ملف اتحفظ"), flatten=("Flatten comments", "تثبيت التعليقات"), about=("About", "عن البرنامج"),
@@ -835,7 +843,7 @@ class Caps(QFrame):
                 fn((q.redF(), q.greenF(), q.blueF()))
         self.h.addWidget(btn("plus", T("Other colour", "لون تاني"), custom, size=12))
 
-    def widths(self, cur, fn, sizes=(1, 2, 4), looks=(1.3, 2.2, 4)):
+    def widths(self, cur, fn, sizes=(1, 2, 4), looks=(1.3, 2.2, 4), dots=False):
         for w, look in zip(sizes, looks):
             b = QToolButton()
             b.setCheckable(True)
@@ -845,10 +853,14 @@ class Caps(QFrame):
             p = QPainter(pm)
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(QPen(QColor(theme.C["text"]), look, Qt.SolidLine, Qt.RoundCap if look < 5 else Qt.FlatCap))
-            p.drawLine(2, 9, 16, 9)
+            if dots:
+                p.setPen(QPen(QColor(theme.C["text"]), 1.5))
+                p.drawEllipse(QRectF(9 - look / 2, 9 - look / 2, look, look))
+            else:
+                p.drawLine(2, 9, 16, 9)
             p.end()
             b.setIcon(QIcon(pm))
-            b.setToolTip(T("Line width", "سُمك الخط"))
+            b.setToolTip(T("Size", "الحجم") if dots else T("Line width", "سُمك الخط"))
             b.clicked.connect(lambda *_, w=w: fn(w))
             self.h.addWidget(b)
 
@@ -952,6 +964,8 @@ class Caps(QFrame):
             self.colors(S[tool]["color"], lambda c: [S[k].update(color=c) for k in SHAPES] and style(color=c), True)
             self.sep()
             self.widths(S[tool]["width"], lambda w: [S[k].update(width=w) for k in SHAPES] and style(width=w))
+            self.sep()
+            self.variants(["rub"], tool)
         elif tool in MARKS:
             self.variants(MARKS, tool)
             self.sep()
@@ -960,6 +974,16 @@ class Caps(QFrame):
             if tool in free:
                 self.sep()
                 self.widths(S[tool]["width"], lambda w: [S[k].update(width=w) for k in free] and style(width=w), (10, 18, 32), (3, 6, 10))
+            self.sep()
+            self.variants(["rub"], tool)
+        elif tool in RUBS:
+            self.variants(RUBS, tool)
+            self.sep()
+            if tool == "rub":
+                self.widths(S["rub"]["width"], lambda w: (style(width=w), tab.view._cursor()), (12, 24, 48), (5, 9, 14), True)
+                self.hint(T("Rubs out the bit you go over, of what you drew or highlighted", "عدّي على الحتة اللي عايز تمسحها من اللي رسمته أو عملته هايلايت"))
+            else:
+                self.hint(T("Drag over anything. It is removed for good, not just covered.", "اسحب على أي حاجة وهتتمسح من الملف نفسه، مش بتتغطى بس."))
         elif tool == "text":
             self.text_controls(S["text"], style)
             self.sep()
@@ -978,7 +1002,6 @@ class Caps(QFrame):
             h = {"move": T("Drag a picture or a table to its new place, or draw a box around anything.",
                            "اسحب الصورة أو الجدول لمكانه الجديد، أو ارسم بوكس حوالين أي حاجة."),
                  "edit": T("Click any text to change it. Drag it to move it.", "دوس على أي نص وعدّله، أو اسحبه عشان تنقله."),
-                 "erase": T("Drag over anything. It is removed for good, not just covered.", "اسحب على أي حاجة وهتتمسح من الملف نفسه، مش بتتغطى بس."),
                  "snip": T("Drag over any part. It is copied as a sharp picture.", "اسحب على أي جزء وهيتنسخ صورة واضحة."),
                  "crop": T("Drag around the part to keep.", "حدّد الجزء اللي عايز تسيبه."),
                  "image": T("Click or drag where the picture goes.", "دوس أو اسحب مكان الصورة."),
@@ -1444,7 +1467,7 @@ class Main(QMainWindow):
 
     def load_styles(self):
         self.styles = {k: {"color": RED, "width": 2} for k in SHAPES}
-        self.styles.update(hl={"color": YEL, "width": 18}, marker={"color": YEL, "width": 18}, underline={"color": (.07, .45, .9)}, strike={"color": RED}, note={"color": (1, .75, .1)},
+        self.styles.update(hl={"color": YEL, "width": 18}, marker={"color": YEL, "width": 18}, rub={"width": 24}, underline={"color": (.07, .45, .9)}, strike={"color": RED}, note={"color": (1, .75, .1)},
                            measure={"ratio": 100},
                            text={"family": "Dubai" if "Dubai" in theme.writing_fonts() else "Segoe UI", "size": 14, "color": (.08, .08, .08),
                                  "bold": False, "italic": False})
@@ -1469,6 +1492,7 @@ class Main(QMainWindow):
             ("move", "move", g_edit, "Move a picture, table or anything", "نقل صورة أو جدول أو أي حاجة", "O", tool("move"), "resize object حرك تحريك مكان عنصر صور"),
             ("text", "text", g_edit, "Add text", "إضافة نص", "T", tool("text"), "كتابة write type"),
             ("erase", "erase", g_edit, "Erase", "مسح", "X", tool("erase"), "delete remove ازالة حذف"),
+            ("rub", "rub", g_rev, "Eraser for what you drew", "استيكة للي رسمته", "R", tool("rub"), "eraser rubber ممحاة مسح امسح قلم delete"),
             ("image", "image", g_edit, "Add a picture", "إضافة صورة", "", self.pick_image, "photo logo"),
             ("sign", "sign", g_edit, "Signature", "توقيع", "", self.sign, "امضاء"),
             ("hl", "hl", g_rev, "Highlight", "هايلايت", "H", tool("hl"), "تظليل marker"),
@@ -1608,7 +1632,7 @@ class Main(QMainWindow):
         dh.setContentsMargins(7, 6, 7, 6)
         dh.setSpacing(3)
         self.dockb = {}
-        for k in ("select", "hand", "edit", "move", "text", "hl", "rect", "erase", "snip"):
+        for k in ("select", "hand", "edit", "move", "text", "hl", "rect", "rub", "snip"):
             b = btn(A[k].icon_name, f"{A[k].text()} ({A[k].shortcut().toString()})", A[k].trigger, True, 20)
             self.dockb[k] = b
             dh.addWidget(b)
@@ -2410,6 +2434,8 @@ class Main(QMainWindow):
         self.place()
         t and t.view.setFocus()
 
+    told_rub = False
+
     def set_tool(self, k):
         if self.reading and k not in ("select", "hand"):
             self.read(False)
@@ -2417,8 +2443,8 @@ class Main(QMainWindow):
         if t:
             t.view.set_tool(k)
         for n, b in self.dockb.items():
-            b.setChecked(k == n or (n == "rect" and k in SHAPES) or (n == "hl" and k in MARKS))
-            name = k if (n == "rect" and k in SHAPES) or (n == "hl" and k in MARKS) else n
+            b.setChecked(k == n or (n == "rect" and k in SHAPES) or (n == "hl" and k in MARKS) or (n == "rub" and k in RUBS))
+            name = k if b.isChecked() else n
             b.setIcon(theme.icon(self.actions_[name].icon_name, theme.px(20), theme.C["on"] if b.isChecked() else None))
         if self.ribbon:
             self.ribbon.follow(k)

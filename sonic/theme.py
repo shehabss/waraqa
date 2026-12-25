@@ -2,7 +2,7 @@
 import sys
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPolygonF, QColor, QFont, QFontDatabase, QIcon, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QTransform
+from PySide6.QtGui import QPolygonF, QColor, QCursor, QFont, QFontDatabase, QIcon, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QTransform
 
 LANG = "ar"
 LOGO_SIZES = (16, 20, 24, 28, 32, 36, 40, 48, 64, 128, 256)
@@ -55,7 +55,7 @@ def apply(name="dark", accent=0, size=1.0, paper="white"):
 
 I = dict(open="\ue8b7", save="\ue74e", saveas="\ue792", print="\ue749", undo="\ue7a7", redo="\ue7a6", edit="\ue70f",
          trash="\ue74d", zin="\ue8a3", zout="\ue71f", search="\ue721", rotate="\ue7ad", hl="\ue7e6", image="\ue91b",
-         text="\ue8d2", erase="\ue75c", pen="\ue76d", hand="\ued5f", select="\ue8b0", note="\ue90a", gear="\ue713",
+         text="\ue8d2", rub="\ue75c", pen="\ue76d", hand="\ued5f", select="\ue8b0", note="\ue90a", gear="\ue713",
          more="\ue712", plus="\ue710", snip="\ue8c6", copy="\ue8c8", page="\ue7c3", box="\ue739", circle="\uea3a",
          sign="\uee56", swap="\ue8ab", popout="\ue8a7", crop="\ue7a8", layers="\ue81e", list="\ue8fd", lock="\ue72e", unlock="\ue785",
          bold="\ue8dd", italic="\ue8db", grid="\ue8a9", fit="\ue9a6", width="\ue740", left="\ue76b", right="\ue76c",
@@ -77,6 +77,24 @@ def font(px=13, weight=QFont.Normal):
     f.setWeight(weight)
     f.setStyleStrategy(QFont.NoFontMerging)
     return f
+
+
+def ring(d, dpr=1.0):
+    """The eraser as a mouse pointer: a circle seen on light and on dark paper."""
+    n = d + 4
+    pm = QPixmap(round(n * dpr), round(n * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(255, 255, 255, 60))
+    p.setPen(QPen(QColor(255, 255, 255, 230), 3))
+    p.drawEllipse(QRectF(2, 2, d, d))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(20, 24, 30), 1.2))
+    p.drawEllipse(QRectF(2, 2, d, d))
+    p.end()
+    return QCursor(pm, round(n / 2), round(n / 2))
 
 
 def icon_pix(name, size=18, color=None, dpr=2.0):
@@ -122,6 +140,15 @@ def icon_pix(name, size=18, color=None, dpr=2.0):
         h.cubicTo(14, 19, 18, 19, 21, 7)
         p.setPen(QPen(col, 5, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin))
         p.drawPath(h)
+    elif name == "erase":                                # take out what is inside the box
+        p.scale(size / 24, size / 24)
+        k = QPen(col, 1.7, Qt.CustomDashLine, Qt.FlatCap, Qt.MiterJoin)
+        k.setDashPattern([2.6, 1.9])
+        p.setPen(k)
+        p.drawRect(QRectF(3, 3, 18, 18))
+        p.setPen(QPen(col, 1.9, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(_pt(8.5, 8.5), _pt(15.5, 15.5))
+        p.drawLine(_pt(15.5, 8.5), _pt(8.5, 15.5))
     elif name.startswith("flow_"):                       # little sheets: how pages lie on the screen
         p.setPen(QPen(col, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.scale(size / 24, size / 24)

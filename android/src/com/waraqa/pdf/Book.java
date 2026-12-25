@@ -229,6 +229,16 @@ final class Book {
         }, r -> { newMarks(i, r); if (done != null) done.run(); });
     }
 
+    /** The eraser. done: whether there was anything to rub out; if not, nothing changed and there is no step to undo. */
+    void rub(int i, List<android.graphics.PointF> way, float radius, Got<Boolean> done) {
+        if (pdf == null) return;
+        work(() -> {
+            if (!Rub.go(pdf, (PDFPage) page(i), way, radius, true)) return null;
+            change("p" + i, () -> { PDFPage p = (PDFPage) page(i); Rub.go(pdf, p, way, radius, false); p.update(); return null; });
+            return new Object[]{marks(page(i)), at > 0, at < log.size()};
+        }, r -> { if (r != null) { dirty = true; newMarks(i, r); } done.got(r != null); });
+    }
+
     private void newMarks(int i, Object[] r) {
         canUndo = (Boolean) r[1]; canRedo = (Boolean) r[2];
         DisplayList d = (DisplayList) r[0];
@@ -430,7 +440,7 @@ final class Book {
         }, done);
     }
 
-    private static boolean skip(PDFAnnotation a) {
+    static boolean skip(PDFAnnotation a) {
         int t = a.getType(), f = a.getFlags();
         if (t == PDFAnnotation.TYPE_LINK || t == PDFAnnotation.TYPE_POPUP || t == PDFAnnotation.TYPE_WIDGET || t < 0) return true;
         if ((f & (PDFAnnotation.IS_HIDDEN | PDFAnnotation.IS_NO_VIEW)) != 0) return true;
@@ -464,7 +474,8 @@ final class Book {
     }
 
     /** Highlights the way a real highlighter leaves them: straight ends and one even colour. The library draws them bulging at the sides. */
-    void finish(PDFAnnotation a) {
+    void finish(PDFAnnotation a) { finish(pdf, a); }
+    static void finish(PDFDocument d, PDFAnnotation a) {
         a.update();
         PDFObject o = a.getObject(), sub = o.get("Subj"), ap = o.get("AP").get("N"), c = o.get("C"); boolean mark = a.getType() == PDFAnnotation.TYPE_HIGHLIGHT;
         if (!mark && !(a.getType() == PDFAnnotation.TYPE_INK && sub.isString() && "Marker".equals(sub.asString())) || !ap.isStream() || !c.isArray()) return;
@@ -480,7 +491,7 @@ final class Book {
             s.append('Q');
         }
         PDFObject old = ap.get("Resources").get("ExtGState").get("H"); float see = old.isDictionary() && old.get("ca").isNumber() ? old.get("ca").asFloat() : 1;
-        PDFDocument d = pdf; PDFObject r = d.newDictionary(), g = d.newDictionary(), h = d.newDictionary();
+        PDFObject r = d.newDictionary(), g = d.newDictionary(), h = d.newDictionary();
         h.put("BM", d.newName("Multiply")); if (see < 1) { h.put("ca", see); h.put("CA", see); } g.put("H", h); r.put("ExtGState", g); ap.put("Resources", r); ap.writeStream(s.toString());
     }
     private static void nums(StringBuilder s, PDFObject l, int at, int n) { for (int i = 0; i < n; i++) s.append(String.format(Locale.ROOT, "%.4f ", l.get(at + i).asFloat())); }

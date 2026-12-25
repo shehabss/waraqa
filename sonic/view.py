@@ -1328,6 +1328,7 @@ class View(QAbstractScrollArea):
     def set_tool(self, t):
         if self.editor:
             self.editor.finish()
+        self._lift()
         self.tool = t
         self.drag = None
         self.hover = None
@@ -1340,10 +1341,14 @@ class View(QAbstractScrollArea):
 
     def _cursor(self):
         t = "hand" if self.space else self.tool
+        if t == "rub":                                       # a ring as big as what it rubs out
+            self.viewport().setCursor(theme.ring(self.styles["rub"]["width"], self.devicePixelRatioF()))
+            return
         self.viewport().setCursor({"select": Qt.ArrowCursor, "hand": Qt.OpenHandCursor, "edit": Qt.IBeamCursor, "text": Qt.IBeamCursor,
                                    "note": Qt.PointingHandCursor, "move": Qt.ArrowCursor}.get(t, Qt.CrossCursor))
 
     def mousePressEvent(self, e):
+        self._lift()
         self._drop_form(True)
         if self.editor:
             self.editor.finish()
@@ -1419,6 +1424,10 @@ class View(QAbstractScrollArea):
             return
         if t == "note":
             self.host.ask_note(uid, pt)
+            return
+        if t == "rub":
+            self.drag = {"rub": True, "i": i, "uid": uid, "pts": [pt], "busy": False, "pos": pos}
+            self._rub(self.drag)
             return
         st = dict(self.styles.get(t, {"color": (0, 0, 0), "width": 1}))
         self.drag = {"shape": t, "i": i, "uid": uid, "pts": [pt], "style": st, "pos": pos}
@@ -1526,6 +1535,10 @@ class View(QAbstractScrollArea):
                     self.sel_text = (d["sel"], d["a"], b)
         elif d.get("line"):
             d["now"] = pos
+        elif d.get("rub"):
+            if math.dist(pt, d["pts"][-1]) * self.zoom > 1.5:
+                d["pts"].append(pt)
+                self._rub(d)
         elif "shape" in d:
             k = d["shape"]
             c = self.cache[d["uid"]]
@@ -1552,7 +1565,28 @@ class View(QAbstractScrollArea):
                 d["pts"] = [d["pts"][0], pt]
         self.viewport().update()
 
+    def _rub(self, d, last=False):
+        """The eraser works while the hand moves: what it went over since the last time goes to the engine."""
+        if last or not d["busy"]:
+            way, d["pts"] = d["pts"], d["pts"][-1:]
+            d["busy"] = True
+
+            def back(r):
+                d["busy"] = False
+                if last:
+                    self.host.rubbed(r["hit"])
+                elif len(d["pts"]) > 1 and self.drag is d:
+                    self._rub(d)
+            self.host.op("rub", back, uid=d["uid"], pts=way, size=self.styles["rub"]["width"] / self.zoom, last=last)
+
+    def _lift(self):
+        """The eraser leaves the paper, also when something else gets in between."""
+        if self.drag and self.drag.get("rub"):
+            d, self.drag = self.drag, None
+            self._rub(d, True)
+
     def mouseReleaseEvent(self, e):
+        self._lift()
         d, self.drag = self.drag, None
         if not d:
             return

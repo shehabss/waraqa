@@ -5,7 +5,7 @@ from PySide6.QtGui import QMouseEvent
 from sonic import theme
 from PySide6.QtWidgets import QApplication
 QApplication.topLevelAt = staticmethod(lambda g: next((m for m in sorted(w.hub.windows, key=lambda m: m is not w.hub.last) if m.isVisible() and m.geometry().contains(g)), None))     # other programs may cover the test
-W = O + "/win_" + st.value("lang", "ar"); os.makedirs(W, exist_ok=True); names = ["a", "b", "c"]
+W = f"{O}/win_{st.value('lang', 'ar')}_{os.getpid()}"; os.makedirs(W, exist_ok=True); names = ["a", "b", "c"]
 for n in names: shutil.copyfile(S + "/eng/in0.pdf", f"{W}/{n}.pdf")
 def mouse(bar, kind, g, btn=Qt.LeftButton, held=Qt.LeftButton): app.sendEvent(bar, QMouseEvent(kind, QPointF(bar.mapFromGlobal(g)), QPointF(g), btn, held, Qt.NoModifier))
 def pull(m, i, to, stop=None):

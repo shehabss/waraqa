@@ -20,6 +20,7 @@ Android 10 or newer. Open the file on the phone and allow the install when it as
 - Edits text, and moves or erases pictures, tables and other parts of a page
 - Reads the words in scanned files (OCR), in English and Arabic, on your own computer, so you can search and copy them
 - Highlights along the words, or by hand like a real highlighter
+- An eraser that rubs out just the bit you pass over of what you drew
 - Review tools: clouds, shapes, notes, measuring, snipping
 - Exports pages as pictures at 300, 600 or 1200 DPI
 - Reorders pages and drags them from one file to another
@@ -61,6 +62,7 @@ powershell -ExecutionPolicy Bypass -File build_tools\build.ps1
 - تعديل النص، ونقل أو مسح الصور والجداول وأي جزء في الصفحة
 - قراءة الكلام من ملفات السكان (OCR) عربي وإنجليزي على جهازك، فتقدر تدوّر فيه وتنسخه
 - هايلايت على الكلام نفسه، أو بإيدك زي القلم
+- استيكة بتمسح الحتة اللي بتعدّي عليها بس من اللي رسمته
 - مراجعة: سحابة وأشكال وملاحظات وقياس وقص صورة
 - تصدير الصفحات صور 300 أو 600 أو 1200 DPI
 - ترتيب الصفحات وسحبها من ملف لملف

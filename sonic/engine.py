@@ -571,6 +571,176 @@ class Doc:
             page.show_pdf_page(r, tdoc, 0, clip=clip, rotate=int(ang) if ang == int(ang) else ang)
         self.commit("edit text", [uid])
 
+    rubbed = None                                       # an eraser on its way: changes that are not in the history yet
+
+    def rub(self, uid, pts, size, last=True):
+        """The eraser goes over the marks (never over the page itself) and takes away the bit it touches. It comes in pieces while
+        the hand moves; the last one makes it one step to undo. Writing goes whole, and only when nothing drawn lay in the way."""
+        from . import objects, rub as R
+        if not self.rubbed or self.rubbed["uid"] != uid:
+            self.finish_rub()
+            page = self.page(uid)                          # the page and its marks stay at hand: looking them up takes long on AutoCAD plots
+            self.rubbed = {"uid": uid, "way": [], "hit": False, "page": page, "marks": self._drawn(page)}
+        page, marks = self.rubbed["page"], self.rubbed["marks"]
+        back = ~objects.to_screen(page, self.fitz)
+        raw = [tuple(self.fitz.Point(p) * back) for p in pts]
+        r = size / 2 * math.sqrt(abs(back.a * back.d - back.b * back.c))
+        way = R.thick(raw, r / 4)
+        self.rubbed["way"] += way
+        area = R.bounds(way)
+        hit = False
+        for a in list(marks):
+            left = self._rub(page, uid, a, way, area, r)
+            if left is not None:                           # touched: what is left of it is in the list from now on
+                hit, i = True, next(i for i, m in enumerate(marks) if m is a)
+                marks[i:i + 1] = left
+        if hit:
+            self.rubbed["hit"] = True
+        if last and not self.rubbed["hit"]:
+            for a in reversed(self._drawn(page, True)):        # the one on top
+                b = json.loads(number_list(self.doc.xref_get_key(a.xref, "Rect")[1]))
+                if any(min(b[0], b[2]) - r / 2 <= p[0] <= max(b[0], b[2]) + r / 2 and min(b[1], b[3]) - r / 2 <= p[1] <= max(b[1], b[3]) + r / 2 for p in self.rubbed["way"]):
+                    self._promote(uid, a.xref)
+                    page.delete_annot(a)
+                    self.rubbed["hit"] = hit = True
+                    break
+        if hit:
+            self.bump(uid)
+        done = self.rubbed["hit"]
+        if last:
+            page = marks = a = None
+            self.finish_rub()
+        return {"hit": done}
+
+    def finish_rub(self):
+        was, self.rubbed = self.rubbed, None
+        if was:
+            was["page"] = was["marks"] = None
+        if was and was["hit"]:
+            self.commit("rub")
+
+    def _drawn(self, page, whole=False):
+        """What the eraser can cut; whole: what it can only take away as one piece."""
+        F, doc, out = self.fitz, self.doc, []
+        for a in walk(page):
+            t = a.type[0]
+            if a.flags & (2 | 32 | 64 | 128):                  # hidden or locked
+                continue
+            solid = doc.xref_get_key(a.xref, "IC")[0] == "array" and doc.xref_get_key(a.xref, "IC")[1].strip("[ ]") != "" and t != F.PDF_ANNOT_LINE
+            cut = t in (F.PDF_ANNOT_INK, F.PDF_ANNOT_LINE, F.PDF_ANNOT_HIGHLIGHT, F.PDF_ANNOT_UNDERLINE, F.PDF_ANNOT_STRIKE_OUT, F.PDF_ANNOT_SQUIGGLY) or (
+                not solid and t in (F.PDF_ANNOT_SQUARE, F.PDF_ANNOT_CIRCLE, F.PDF_ANNOT_POLYGON, F.PDF_ANNOT_POLY_LINE))
+            if whole:
+                info = a.info
+                cut = t in (F.PDF_ANNOT_TEXT, F.PDF_ANNOT_FREE_TEXT) or solid and not cut or (
+                    t == F.PDF_ANNOT_STAMP and (info.get("subject", "").startswith("SonicText") or info.get("content", "").strip() != ""))
+            if cut:
+                out.append(a)
+        return out
+
+    def _rub(self, page, uid, a, way, area, r):
+        """None when the eraser did not touch this mark, or what is left of it."""
+        from . import rub as R
+        F, doc, xref = self.fitz, self.doc, a.xref
+        get = lambda k: json.loads(number_list(doc.xref_get_key(xref, k)[1]))
+        fmt = lambda v: "[" + " ".join(fmt(q) if isinstance(q, (list, tuple)) else f"{q:.3f}" for q in v) + "]"
+        try:
+            b = get("Rect")
+            b = min(b[0], b[2]), min(b[1], b[3]), max(b[0], b[2]), max(b[1], b[3])
+        except (ValueError, IndexError):
+            return None
+        if area[0] - r > b[2] or area[2] + r < b[0] or area[1] - r > b[3] or area[3] + r < b[1]:
+            return None
+        t = a.type[0]
+        w = a.border.get("width")
+        w = 1 if w is None or w < 0 else w
+        pairs = lambda v: [(v[i], v[i + 1]) for i in range(0, len(v) - 1, 2)]
+        shape = None
+        try:
+            if t in (F.PDF_ANNOT_HIGHLIGHT, F.PDF_ANNOT_UNDERLINE, F.PDF_ANNOT_STRIKE_OUT, F.PDF_ANNOT_SQUIGGLY):
+                q, left, hit = get("QuadPoints"), [], False
+                for i in range(0, len(q) - 7, 8):
+                    k = R.quad(q[i:i + 8], way, r)
+                    hit = hit or k is not None
+                    left += [q[i:i + 8]] if k is None else k
+                if hit:
+                    shape = "QuadPoints", [v for k in left for v in k]
+            elif t == F.PDF_ANNOT_LINE:
+                line = pairs(get("L"))
+                left = R.stroke(line, w, way, r)
+                if left is not None:
+                    return self._cut_line(page, uid, a, line, left, w, fmt)
+                return None
+            else:
+                if t == F.PDF_ANNOT_INK:
+                    lines = [pairs(l) for l in get("InkList")]
+                elif t in (F.PDF_ANNOT_SQUARE, F.PDF_ANNOT_CIRCLE):
+                    m = get("RD") if doc.xref_get_key(xref, "RD")[0] == "array" else [0] * 4
+                    e = 0 if any(m) else w / 2                 # with RD the line runs exactly there
+                    x0, y0, x1, y1 = b[0] + m[0] + e, b[1] + m[1] + e, b[2] - m[2] - e, b[3] - m[3] - e
+                    lines = [R.oval(x0, y0, x1, y1)] if t == F.PDF_ANNOT_CIRCLE else [[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]]
+                    if doc.xref_get_key(xref, "BE/S")[1] == "/C":
+                        lines = [cloud_points(F.Rect(x0, y0, x1, y1), 4.5 * max(1, float(doc.xref_get_key(xref, "BE/I")[1] or 1)))]
+                else:
+                    v = pairs(get("Vertices"))
+                    lines = [v + v[:1] if t == F.PDF_ANNOT_POLYGON else v]
+                left, hit = [], False
+                for l in lines:
+                    k = R.stroke(l, w, way, r)
+                    hit = hit or k is not None
+                    left += [l] if k is None else k
+                if hit:
+                    shape = "InkList", [[v for p in l for v in p] for l in left]
+        except (ValueError, IndexError, TypeError):
+            return None
+        if not shape:
+            return None
+        self._promote(uid, xref)
+        if not shape[1]:
+            page.delete_annot(a)
+            return []
+        if shape[0] == "InkList" and t != F.PDF_ANNOT_INK:     # a box with a gap in it is a drawn line from now on
+            doc.xref_set_key(xref, "Subtype", "/Ink")
+            for k in ("RD", "BE", "Vertices", "IC", "LE", "Subj", "IT"):
+                if doc.xref_get_key(xref, k)[0] != "null":
+                    doc.xref_set_key(xref, k, "null")
+        doc.xref_set_key(xref, shape[0], fmt(shape[1]))
+        a.update()
+        self.straight(a)
+        return [a]
+
+    def _cut_line(self, page, uid, a, line, left, w, fmt):
+        """A line or an arrow: what is left are lines too, and the head stays with its end."""
+        F, doc, xref = self.fitz, self.doc, a.xref
+        self._promote(uid, xref)
+        if not left:
+            page.delete_annot(a)
+            return []
+        ends, none = a.line_ends or (0, 0), F.PDF_ANNOT_LE_NONE
+        near = lambda p, q: math.dist(p, q) < 1e-3
+        heads = [(ends[0] if near(l[0], line[0]) else none, ends[1] if near(l[-1], line[-1]) else none) for l in left]
+        keep = next((i for i, h in enumerate(heads) if h != (none, none)), 0)
+        to_raw, new = page.rotation_matrix * ~self._raw(page), []
+        for i, l in enumerate(left):
+            if i != keep:
+                n = page.add_line_annot(F.Point(l[0]) * ~to_raw, F.Point(l[-1]) * ~to_raw)
+                col = {k: v for k, v in a.colors.items() if v}
+                n.set_colors(stroke=col.get("stroke"), **({"fill": col["fill"]} if "fill" in col else {}))
+                n.set_border(width=w)
+                n.set_line_ends(*heads[i])
+                if 0 <= a.opacity < 1:
+                    n.set_opacity(a.opacity)
+                n.update()
+                self.live(uid, n.xref)
+                new.append(n)
+        doc.xref_set_key(xref, "L", fmt([*left[keep][0], *left[keep][-1]]))
+        a.set_line_ends(*heads[keep])
+        a.update()
+        return [a, *new]
+
+    def _raw(self, page):
+        from . import objects
+        return objects.to_screen(page, self.fitz)
+
     def erase(self, uid, rects, fill=(1, 1, 1)):
         fitz = self.fitz
         page = self.page(uid)
@@ -819,7 +989,7 @@ def cloud_points(r, rad):
 
 MUTATORS = {"add_annot", "add_text", "add_image", "set_annot_rect", "style_annot", "del_annot", "edit_line", "erase",
             "set_widget", "rotate", "delete_pages", "move_pages", "insert_files", "take_pages", "insert_blank", "duplicate", "crop",
-            "overlay_text", "flatten", "move_area", "add_words"}
+            "overlay_text", "flatten", "move_area", "add_words", "rub"}
 
 
 def handle(fitz, docs, m):
@@ -841,6 +1011,8 @@ def handle(fitz, docs, m):
             return {}, None
         raise UserError("crashed")
     d = docs[did]
+    if d.rubbed and op != "rub" and (op in MUTATORS or op in ("undo", "redo", "snapshot")):
+        d.finish_rub()
     if op in MUTATORS:
         if d.locked:
             raise UserError("locked")
@@ -853,7 +1025,7 @@ def handle(fitz, docs, m):
             r = getattr(d, op)(**a) or {}
         except Exception:
             # put the live document back exactly as it was
-            d.pending = None
+            d.pending = d.rubbed = None
             if d.pos != before:
                 d.hist.pop()
             d.goto(before)

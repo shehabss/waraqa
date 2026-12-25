@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /** The pages: scrolling, zooming, drawing in pieces, and the marking tools. Lengths inside are in "units": every page is W units wide. */
 final class Pv extends View {
-    static final int NONE = 0, HL = 1, UNDER = 2, STRIKE = 3, PEN = 4, RECT = 5, OVAL = 6, LINE = 7, ARROW = 8, CLOUD = 9, TEXT = 10, NOTE = 11, SIGN = 12, SNIP = 13, EDIT = 14, MOVE = 15, ERASE = 16, MEASURE = 17, CROP = 18, MARKER = 19;
+    static final int NONE = 0, HL = 1, UNDER = 2, STRIKE = 3, PEN = 4, RECT = 5, OVAL = 6, LINE = 7, ARROW = 8, CLOUD = 9, TEXT = 10, NOTE = 11, SIGN = 12, SNIP = 13, EDIT = 14, MOVE = 15, ERASE = 16, MEASURE = 17, CROP = 18, MARKER = 19, RUB = 20;
     static final int T = 768;
     static final float W = 600, GAP = 9;
 
@@ -19,6 +19,7 @@ final class Pv extends View {
         void moved(int page, boolean hand);
         void drawn(int tool, int page, List<PointF> pts, float width);
         void marked(int tool, int page, RectF[] lines);
+        void rubbed(int page, List<PointF> way, float radius);
         void placed(int tool, int page, PointF at);
         void snipped(int page, RectF box);
         void picked(Book.Hit hit);
@@ -97,7 +98,7 @@ final class Pv extends View {
         clamp(); go();
     }
     private float k(int i) { return W / book.sheets[i].w; }                    // units per point
-    float wide(int i) { return free() ? dp(width < 1 ? 9 : width < 2 ? 15 : 26) / (z * k(i)) : width / k(i); }        // a highlighter is as wide as it looks, on a letter or on a big drawing
+    float wide(int i) { return tool == RUB ? dp(width < 1 ? 14 : width < 2 ? 26 : 48) / (z * k(i)) : free() ? dp(width < 1 ? 9 : width < 2 ? 15 : 26) / (z * k(i)) : width / k(i); }        // a highlighter is as wide as it looks, on a letter or on a big drawing
     /** The highlighter: along the words, or by hand where there are none. */
     private boolean free() { return tool == HL || tool == MARKER; }
     /** A hand is never quite straight: a stroke that is nearly a line becomes one, and level when it is nearly level. */
@@ -397,6 +398,12 @@ final class Pv extends View {
     private void shape(Canvas c, int p, int kind, List<PointF> m, RectF[] ls, int col, float wide) {
         float q = z * k(p);
         pen.setStrokeWidth(Math.max(2, wide * q)); pen.setStrokeCap(Paint.Cap.ROUND); pen.setStrokeJoin(Paint.Join.ROUND); pen.setColor(col); pen.setStyle(Paint.Style.STROKE);
+        if (kind == RUB) {                                                                    // the paper shows through until the marks are cut
+            Path h = new Path(); h.moveTo(px(p, m.get(0).x), py(p, m.get(0).y)); for (PointF f : m) h.lineTo(px(p, f.x) + .1f, py(p, f.y));
+            pen.setColor(skin.sheet() & 0xFFFFFF | 0xD0000000); c.drawPath(h, pen);
+            if (m == pts) { PointF e = m.get(m.size() - 1); pen.setStrokeWidth(dp(1.5f)); pen.setColor(skin.accent); c.drawCircle(px(p, e.x), py(p, e.y), wide * q / 2, pen); }
+            return;
+        }
         if (kind == MARKER || kind == HL && ls == null) {
             if (m == null || m.size() < 2) return;
             List<PointF> l = steady(m, wide); Path h = new Path(); h.moveTo(px(p, l.get(0).x), py(p, l.get(0).y)); for (PointF f : l) h.lineTo(px(p, f.x), py(p, f.y));
@@ -480,7 +487,7 @@ final class Pv extends View {
         pinch.onTouchEvent(e);
         if (selFrom == null && !carry && e.getPointerCount() == 1) taps.onTouchEvent(e);
         if (act == MotionEvent.ACTION_POINTER_DOWN) { dropStroke(); drop(); dragging = true; moved = true; MotionEvent v = MotionEvent.obtain(e); v.setAction(MotionEvent.ACTION_CANCEL); taps.onTouchEvent(v); v.recycle(); }
-        boolean draws = tool >= HL && tool <= CLOUD || tool == SNIP || tool >= MOVE && tool <= MARKER;
+        boolean draws = tool >= HL && tool <= CLOUD || tool == SNIP || tool >= MOVE && tool <= RUB;
         float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
         switch (act) {
             case MotionEvent.ACTION_DOWN:
@@ -513,7 +520,7 @@ final class Pv extends View {
                 if (carry) { float q = z * k(hit.page); if (moved || Math.hypot(x - gx, y - gy) > slop) { moved = true; Book.Sheet o = book.sheets[hit.page]; hx = inside((x - gx) / q, hit.box.left, hit.box.right, o.x0, o.x0 + o.w); hy = inside((y - gy) / q, hit.box.top, hit.box.bottom, o.y0, o.y0 + o.h); invalidate(); } break; }
                 if (pts != null) {
                     PointF n = pt(ptPage, x, y);
-                    if (tool == PEN || free()) { for (int h = 0; h < e.getHistorySize(); h++) pts.add(pt(ptPage, e.getHistoricalX(h), e.getHistoricalY(h))); pts.add(n); if (tool == HL) lines = over(ptPage, pts.get(0), n); }
+                    if (tool == PEN || tool == RUB || free()) { for (int h = 0; h < e.getHistorySize(); h++) pts.add(pt(ptPage, e.getHistoricalX(h), e.getHistoricalY(h))); pts.add(n); if (tool == HL) lines = over(ptPage, pts.get(0), n); }
                     else { if (tool == MEASURE) { float ax = Math.abs(n.x - pts.get(0).x), ay = Math.abs(n.y - pts.get(0).y); if (ay < ax * .04f) n.y = pts.get(0).y; else if (ax < ay * .04f) n.x = pts.get(0).x; } if (pts.size() > 1) pts.set(1, n); else pts.add(n); if (tool <= STRIKE) lines = over(ptPage, pts.get(0), n); }
                     if (Math.hypot(x - gx, y - gy) > slop) moved = true;
                     invalidate(); break;
@@ -582,6 +589,7 @@ final class Pv extends View {
     private void finish() {
         List<PointF> p = pts; RectF[] l = lines; int pg = ptPage;
         pts = null; lines = null; invalidate();
+        if (tool == RUB) { Wait w = new Wait(); w.tool = RUB; w.page = pg; w.width = wide(pg); w.pts = p; w.ver = -1; waits.add(w); host.rubbed(pg, p, w.width / 2); return; }
         if (!moved || p.size() < 2) return;
         if (tool == MEASURE) { Rule m = new Rule(); m.page = pg; m.a = p.get(0); m.b = p.get(1); if (Math.hypot(m.a.x - m.b.x, m.a.y - m.b.y) * z * k(pg) > dp(8)) rules.add(m); invalidate(); return; }
         if (tool == SNIP || tool > EDIT && tool != MARKER) {
@@ -597,6 +605,8 @@ final class Pv extends View {
         w.ver = -1;
         if (tool <= STRIKE && l != null) host.marked(tool, pg, l); else host.drawn(tool == HL ? MARKER : tool, pg, p, w.width);
     }
+    /** The eraser found nothing on this page. */
+    void missed(int page) { for (Wait w : waits) if (w.page == page && w.ver < 0 && w.tool == RUB) { waits.remove(w); break; } invalidate(); }
     /** The change for the oldest waiting line on this page is now in the page. */
     void landed(int page) { for (Wait w : waits) if (w.page == page && w.ver < 0) { w.ver = book.sheets[page].ver; break; } settleWaits(); go(); }
 

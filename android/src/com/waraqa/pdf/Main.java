@@ -21,7 +21,7 @@ import java.util.*;
 import org.json.*;
 
 public class Main extends Activity implements Pv.Host {
-    static final String VERSION = "1.1";
+    static final String VERSION = "1.2";
     static boolean ar;
     static String T(String en, String a) { return ar ? a : en; }
 
@@ -319,7 +319,7 @@ public class Main extends Activity implements Pv.Host {
     private LinearLayout buildMarks() {
         LinearLayout v = row(true); v.setVisibility(View.GONE); v.setPadding(0, px(4), 0, px(6));
         HorizontalScrollView s = new HorizontalScrollView(this); s.setHorizontalScrollBarEnabled(false); LinearLayout r = row(false); r.setPadding(px(8), 0, px(8), 0); s.addView(r); v.addView(s);
-        Object[][] o = {{Pv.PEN, R.drawable.ic_pen, T("Pen", "قلم")}, {Pv.HL, R.drawable.ic_hl, T("Highlight", "هايلايت")}, {Pv.MARKER, R.drawable.ic_marker, T("Marker", "ماركر")}, {Pv.TEXT, R.drawable.ic_text, T("Text", "كتابة")}, {Pv.CLOUD, R.drawable.ic_cloud, T("Cloud", "سحابة")}, {Pv.ARROW, R.drawable.ic_arrow, T("Arrow", "سهم")},
+        Object[][] o = {{Pv.PEN, R.drawable.ic_pen, T("Pen", "قلم")}, {Pv.HL, R.drawable.ic_hl, T("Highlight", "هايلايت")}, {Pv.MARKER, R.drawable.ic_marker, T("Marker", "ماركر")}, {Pv.RUB, R.drawable.ic_erase, T("Eraser", "استيكة")}, {Pv.TEXT, R.drawable.ic_text, T("Text", "كتابة")}, {Pv.CLOUD, R.drawable.ic_cloud, T("Cloud", "سحابة")}, {Pv.ARROW, R.drawable.ic_arrow, T("Arrow", "سهم")},
             {Pv.RECT, R.drawable.ic_rect, T("Box", "مربع")}, {Pv.OVAL, R.drawable.ic_oval, T("Circle", "دايرة")}, {Pv.LINE, R.drawable.ic_line, T("Line", "خط")}, {Pv.NOTE, R.drawable.ic_note, T("Note", "ملاحظة")}, {Pv.SIGN, R.drawable.ic_sign, T("Sign", "توقيع")},
             {Pv.UNDER, R.drawable.ic_underline, T("Underline", "خط تحت")}, {Pv.STRIKE, R.drawable.ic_strike, T("Strike", "شطب")}};
         for (Object[] a : o) {
@@ -341,7 +341,7 @@ public class Main extends Activity implements Pv.Host {
     // ---- changing the page itself -------------------------------------------------------
     private LinearLayout buildEdits() {
         LinearLayout v = row(true); v.setVisibility(View.GONE); v.setPadding(0, px(4), 0, px(6)); LinearLayout r = row(false); v.addView(r, lp(FULL, WRAP, 0));
-        Object[][] o = {{Pv.EDIT, R.drawable.ic_edit, T("Text", "الكلام")}, {Pv.MOVE, R.drawable.ic_move, T("Move", "حرّك")}, {Pv.ERASE, R.drawable.ic_erase, T("Erase", "امسح")}, {-1, R.drawable.ic_image, T("Picture", "صورة")}, {Pv.MEASURE, R.drawable.ic_measure, T("Measure", "قياس")}, {Pv.CROP, R.drawable.ic_crop, T("Trim", "قص الورقة")}};
+        Object[][] o = {{Pv.EDIT, R.drawable.ic_edit, T("Text", "الكلام")}, {Pv.MOVE, R.drawable.ic_move, T("Move", "حرّك")}, {Pv.ERASE, R.drawable.ic_wipe, T("Erase", "امسح")}, {-1, R.drawable.ic_image, T("Picture", "صورة")}, {Pv.MEASURE, R.drawable.ic_measure, T("Measure", "قياس")}, {Pv.CROP, R.drawable.ic_crop, T("Trim", "قص الورقة")}};
         for (Object[] a : o) {
             LinearLayout c = row(true); c.setGravity(Gravity.CENTER); int id = (Integer) a[0]; ImageButton im = icon((Integer) a[1], (String) a[2], x -> { if (id < 0) pickPhoto(); else tool(id); });
             c.addView(im, lp(px(48), px(40), 0)); TextView t = label((String) a[2], 11, k.dim, false); t.setGravity(Gravity.CENTER); t.setSingleLine(); c.addView(t); c.setOnClickListener(x -> im.performClick()); c.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); r.addView(c, lp(0, WRAP, 1)); if (id > 0) tools.put(id, im);
@@ -450,21 +450,24 @@ public class Main extends Activity implements Pv.Host {
     private LinearLayout colors;
     private void paintColors() {
         colors.removeAllViews();
-        for (int c : COLORS) {
+        if (pv.tool == Pv.RUB) { TextView t = label(T("Rub over the bit to remove", "عدّي على الحتة اللي عايز تمسحها"), 14, k.dim, false); t.setPadding(px(8), 0, px(8), 0); colors.addView(t, lp(0, WRAP, 1)); }
+        else for (int c : COLORS) {
             View d = new View(this); GradientDrawable g = round(c, 20); g.setStroke(px(c == pv.color ? 3 : 1), c == pv.color ? k.text : k.line); d.setBackground(g);
             FrameLayout f = new FrameLayout(this); int n = px(c == pv.color ? 28 : 22); f.addView(d, new FrameLayout.LayoutParams(n, n, Gravity.CENTER)); f.setContentDescription(T("Colour", "لون")); f.setOnClickListener(x -> { pv.color = c; paintColors(); }); colors.addView(f, lp(0, px(44), 1));
         }
         FrameLayout w = new FrameLayout(this); View d = new View(this); int i = 0; for (int j = 0; j < 3; j++) if (WIDTHS[j] == pv.width) i = j; final int at = i;
-        d.setBackground(round(k.text, 8)); w.addView(d, new FrameLayout.LayoutParams(px(24), px(new int[]{2, 5, 9}[at]), Gravity.CENTER)); w.setContentDescription(T("Thickness", "السُمك")); w.setOnClickListener(x -> { pv.width = WIDTHS[(at + 1) % 3]; paintColors(); }); colors.addView(w, lp(px(40), px(44), 0));
+        boolean ring = pv.tool == Pv.RUB; int n0 = px(new int[]{10, 17, 26}[at]);
+        if (ring) { GradientDrawable g = round(0, 40); g.setStroke(px(2), k.text); d.setBackground(g); } else d.setBackground(round(k.text, 8));
+        w.addView(d, new FrameLayout.LayoutParams(ring ? n0 : px(24), ring ? n0 : px(new int[]{2, 5, 9}[at]), Gravity.CENTER)); w.setContentDescription(ring ? T("Eraser size", "حجم الاستيكة") : T("Thickness", "السُمك")); w.setOnClickListener(x -> { pv.width = WIDTHS[(at + 1) % 3]; paintColors(); }); colors.addView(w, lp(px(40), px(44), 0));
     }
     private void endMarks() { marks.setVisibility(View.GONE); edits.setVisibility(View.GONE); bottomBar.setVisibility(View.VISIBLE); tool(Pv.NONE); }
     private final int[] own = {0xFFE53935, COLORS[2]};      // the pens have their colour, the highlighters theirs
     private void tool(int t) {
         int was = pv.tool == Pv.HL || pv.tool == Pv.MARKER ? 1 : 0, now = t == Pv.HL || t == Pv.MARKER ? 1 : 0;
-        if (was != now) { own[was] = pv.color; pv.color = own[now]; paintColors(); }
-        pv.tool = t; pv.hit = null; pv.grab = null; if (pv.sel != null) pv.unselect(); picked(null);
+        if (was != now) { own[was] = pv.color; pv.color = own[now]; } boolean fresh = was != now || (pv.tool == Pv.RUB) != (t == Pv.RUB);
+        pv.tool = t; if (fresh) paintColors(); pv.hit = null; pv.grab = null; if (pv.sel != null) pv.unselect(); picked(null);
         for (Map.Entry<Integer, ImageButton> e : tools.entrySet()) { boolean on = e.getKey() == t; e.getValue().setColorFilter(on ? k.on : k.text); e.getValue().setBackground(on ? round(k.accent, 12) : e.getKey() == Pv.SNIP ? null : press(null, 12)); }
-        boolean m = t != Pv.NONE && t < Pv.SNIP || t == Pv.MARKER, d = t > Pv.SNIP && !m;
+        boolean m = t != Pv.NONE && t < Pv.SNIP || t == Pv.MARKER || t == Pv.RUB, d = t > Pv.SNIP && !m;
         marks.setVisibility(m ? View.VISIBLE : View.GONE); edits.setVisibility(d ? View.VISIBLE : View.GONE); if (d) hint(t); if (!reading) bottomBar.setVisibility(m || d ? View.GONE : View.VISIBLE);
         pv.invalidate();
     }
@@ -505,6 +508,11 @@ public class Main extends Activity implements Pv.Host {
             if (t == Pv.CLOUD) { a.setBorderEffect(PDFAnnotation.BORDER_EFFECT_CLOUDY); a.setBorderEffectIntensity(Math.max(1, w)); }
             a.setColor(c); a.setBorderWidth(w); a.setFlags(PDFAnnotation.IS_PRINT); book.finish(a);
         }, null);
+    }
+    private boolean told;
+    @Override public void rubbed(int page, List<PointF> way, float radius) {
+        if (!can()) return;
+        book.rub(page, way, radius, hit -> { if (hit) return; pv.missed(page); if (!told) { told = true; say(T("The eraser takes away what you drew. For the page itself: Edit, then Erase", "الاستيكة بتمسح اللي رسمته إنت. للصفحة نفسها: عدّل، وبعدها امسح")); } });
     }
     private boolean can() { if (book != null && book.editable) return true; say(T("This file can only be read", "الملف ده للقراءة بس")); pv.waits.clear(); pv.invalidate(); return false; }
 
