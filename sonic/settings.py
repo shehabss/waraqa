@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from . import AUTHOR, NAME, NAME_AR, RELEASED, VERSION, theme
+from . import AUTHOR, NAME, NAME_AR, RELEASED, VERSION, shell, theme
 from .theme import T, px
 
 
@@ -85,6 +85,8 @@ class Settings(QDialog):
 
     def put(self, key, val, redraw=True):
         self.s.setValue(key, val)
+        if key in ("lang", "rightclick"):
+            shell.sync(self.s)
         if redraw:
             self.done(self.AGAIN)
 
@@ -121,6 +123,8 @@ class Settings(QDialog):
         self.choice(v, T("Mouse wheel", "عجلة الماوس"), "wheel", "0", [("0", T("Scrolls", "سكرول")), ("1", T("Zooms, like CAD", "زوم زي الكاد"))])
         self.choice(v, T("Files open at", "الملف يفتح على"), "fit", "auto", [("auto", T("Best size", "أنسب حجم")), ("page", T("Whole page", "الصفحة كاملة")),
                                                                               ("width", T("Full width", "عرض الشاشة"))])
+        if shell.there():
+            self.choice(v, T("Right click on files", "كليك يمين على الملفات"), "rightclick", "1", [("1", T("Shows Waraqa", "تظهر ورقة")), ("0", T("Off", "مقفول"))])
         if self.main.can_update():
             self.choice(v, T("New versions", "النسخ الجديدة"), "updates", "1", [("1", T("Tell me", "قولّي لما تنزل")), ("0", T("Don't look", "ما تدوّرش"))])
         v.addStretch()

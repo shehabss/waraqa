@@ -1,5 +1,6 @@
 """Long jobs (save, export, compress, compare...) in their own process."""
 import os
+import shutil
 import stat
 import time
 import traceback
@@ -152,6 +153,8 @@ def merge(fitz, a, progress):
         s = fitz.open(p)
         if s.needs_pass:
             raise RuntimeError("password: " + os.path.basename(p))
+        if a.get("printing") and s.is_pdf and not s.permissions & fitz.PDF_PERM_PRINT:
+            raise RuntimeError("no-print: " + os.path.basename(p))
         if not s.is_pdf:
             s = fitz.open(stream=s.convert_to_pdf())
         at = o.page_count
@@ -163,6 +166,66 @@ def merge(fitz, a, progress):
         o.set_toc(toc)
     o.save(a["dst"], **tight(fitz, o))
     return {"dst": a["dst"]}
+
+
+def _new(path):
+    """A name nobody uses yet: "x.pdf", "x (2).pdf"... Nothing already there is ever written over."""
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(path):
+        path, n = f"{base} ({n}){ext}", n + 1
+    return path
+
+
+def menu(fitz, a, progress):
+    """From the right click on files: the same thing done to each of them. One that fails does not stop the others."""
+    made, bad, sizes, lowered, count, files = [], [], [0, 0], False, 0, a["files"]
+    for k, f in enumerate(files):
+        name = os.path.basename(f)
+        stem = os.path.join(a["folder"] or os.path.dirname(f), os.path.splitext(name)[0])
+        dst = ""
+        progress(k, len(files))
+        try:
+            with fitz.open(f) as d:
+                if d.needs_pass:
+                    raise RuntimeError("password")
+                n = d.page_count
+                if a["verb"] == "each":
+                    dst = _new(stem + ".pdf")
+                    with fitz.open(stream=d.convert_to_pdf()) as o:
+                        o.save(dst, garbage=3, deflate=True)
+            if a["verb"] == "pics":
+                if n > 1:                                # many pages: a folder of their own, not a hundred files among the others
+                    dst = _new(stem)
+                    os.mkdir(dst)
+                    to, one = dst, os.path.basename(stem)
+                else:
+                    dst = _new(f"{stem}.{a['fmt']}")
+                    to, one = os.path.dirname(dst), os.path.splitext(os.path.basename(dst))[0]
+                r = export_images(fitz, {"file": f, "pages": range(n), "dpi": a["dpi"], "fmt": a["fmt"], "folder": to, "name": one, "number": n > 1},
+                                  lambda i, m: progress(k * 1000 + i * 1000 // m, len(files) * 1000) if len(files) > 1 else progress(i, m))
+                count += n
+                lowered = min(lowered or r["lowered"], r["lowered"]) if r["lowered"] else lowered
+                made.append(r["dst"])
+                continue
+            if a["verb"] == "small":
+                dst = _new(stem + a["tail"] + ".pdf")
+                r = compress(fitz, {"file": f, "dst": dst, "level": a["level"], "before": os.path.getsize(f)}, progress)
+                sizes = [sizes[0] + r["before"], sizes[1] + r["after"]]
+            made.append(dst)
+            count += 1
+        except Exception as e:
+            traceback.print_exc()
+            bad.append((name, str(e)))
+            try:                                         # only what this very step had begun
+                if os.path.isdir(dst):
+                    shutil.rmtree(dst)
+                elif dst and os.path.exists(dst):
+                    os.remove(dst)
+            except OSError:
+                pass
+    progress(len(files), len(files))
+    return {"made": made, "bad": bad, "count": count, "lowered": lowered, "sizes": sizes if a["verb"] == "small" and made else None}
 
 
 def compress(fitz, a, progress):
@@ -338,7 +401,7 @@ def read_words(fitz, a, progress):
     return words(fitz, a, progress)
 
 
-JOBS = {f.__name__: f for f in (save, extract, merge, compress, export_images, to_text, compare, read_words)}
+JOBS = {f.__name__: f for f in (save, extract, merge, menu, compress, export_images, to_text, compare, read_words)}
 
 
 def main(conn):

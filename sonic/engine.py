@@ -294,7 +294,7 @@ class Doc:
                 big = max(r.width, r.height) * s
                 if big > BIG:
                     s *= BIG / big
-                pm = a.get_pixmap(matrix=fitz.Matrix(s, s), alpha=True)
+                pm = fitz.DisplayList(fitz.mupdf.pdf_new_display_list_from_annot(a.this)).get_pixmap(matrix=fitz.Matrix(s, s), alpha=True)     # a.get_pixmap() dulls the colours
                 it.update(w=pm.width, h=pm.height, x=pm.x / s, y=pm.y / s, s=s, stride=pm.stride,
                           mul=t == fitz.PDF_ANNOT_HIGHLIGHT or it["subject"] == "Marker")
                 blobs.append(pm.samples)
@@ -384,11 +384,16 @@ class Doc:
         x = page.show_pdf_page(rect, tight, 0, keep_proportion=False)
         doc.xref_set_key(page.xref, "Contents", old[1] if old[0] != "null" else "null")
         doc.xref_set_key(a.xref, "AP", f"<</N {x} 0 R>>")
-        a.set_info(info)
-        # make sure the picture box is exactly the requested one
-        a.set_rect(rect)
-        doc.xref_set_key(a.xref, "AP", f"<</N {x} 0 R>>")
+        doc.xref_set_key(a.xref, "Subj", fitz.get_pdf_str(info["subject"]))
+        doc.xref_set_key(a.xref, "Contents", fitz.get_pdf_str(info["content"]))
+        self._place(page, a, rect)
         return a
+
+    def _place(self, page, a, rect):
+        """Moves a stamp. Never with set_rect or set_info: after those the library may draw its own stamp, the word
+        "Approved", over the picture or text as soon as anything else is added to the page."""
+        r = (self.fitz.Rect(rect) * page.rotation_matrix * ~self._raw(page)).normalize()
+        self.doc.xref_set_key(a.xref, "Rect", f"[{r.x0:.4f} {r.y0:.4f} {r.x1:.4f} {r.y1:.4f}]")
 
     def add_text(self, uid, pt, text, style, xref=None):
         """pt = top-left on screen (top-right for RTL)."""
@@ -476,10 +481,7 @@ class Doc:
             a.update()
             self.straight(a)
         elif t == fitz.PDF_ANNOT_STAMP:
-            ap = doc.xref_get_key(a.xref, "AP")
-            a.set_rect(new)
-            if ap[0] in ("dict", "xref"):
-                doc.xref_set_key(a.xref, "AP", ap[1])
+            self._place(page, a, new)
         else:
             a.set_rect(new)
             a.update()
@@ -491,14 +493,18 @@ class Doc:
         page = self.page(uid)
         a = self.annot(page, xref)
         self._promote(uid, xref)
-        if "color" in style:
+        stamp = a.type[0] == self.fitz.PDF_ANNOT_STAMP     # its look stays as it is, see _place
+        if "color" in style and not stamp:
             f = a.colors.get("fill")
             a.set_colors(stroke=tuple(style["color"]), **({"fill": tuple(style["color"])} if f else {}))
-        if "width" in style:
+        if "width" in style and not stamp:
             a.set_border(width=style["width"])
         if "text" in style:
-            a.set_info(content=style["text"])
-        if a.type[0] != self.fitz.PDF_ANNOT_STAMP:
+            if stamp:
+                self.doc.xref_set_key(a.xref, "Contents", self.fitz.get_pdf_str(style["text"]))
+            else:
+                a.set_info(content=style["text"])
+        if not stamp:
             a.update()
             self.straight(a)
         self.bump(uid)

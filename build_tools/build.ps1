@@ -14,6 +14,8 @@ $net = Split-Path $csc
 $meta = "$env:WINDIR\System32\WinMetadata"
 & $csc /nologo /target:exe /optimize+ /codepage:65001 "/r:$net\System.Runtime.dll" "/r:$net\System.Runtime.WindowsRuntime.dll" "/r:$meta\Windows.Foundation.winmd" "/r:$meta\Windows.Globalization.winmd" "/r:$meta\Windows.Graphics.winmd" "/r:$meta\Windows.Media.winmd" "/r:$meta\Windows.Storage.winmd" "/win32icon:$PSScriptRoot\sonic.ico" "/out:$root\dist\Waraqa\Reader.exe" "$PSScriptRoot\Reader.cs"
 if ($LASTEXITCODE) { throw "reader failed" }
+& $csc /nologo /target:winexe /optimize+ /codepage:65001 "/win32icon:$PSScriptRoot\sonic.ico" "/out:$root\dist\Waraqa\Menu.exe" "$PSScriptRoot\Menu.cs"
+if ($LASTEXITCODE) { throw "menu failed" }
 New-Item -ItemType Directory -Force "$root\build" | Out-Null
 Copy-Item "$root\dist\Waraqa\Reader.exe" "$root\build\Reader.exe"      # for running from source
 Add-Type -AssemblyName System.IO.Compression.FileSystem

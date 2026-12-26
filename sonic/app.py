@@ -1,5 +1,6 @@
 """Main window."""
 import json
+import math
 import os
 import re
 import shutil
@@ -11,16 +12,16 @@ import time
 import uuid
 from types import SimpleNamespace
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, QStandardPaths, QRectF, QSettings, QSize,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QStandardPaths, QRectF, QSettings, QSize,
                             Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QGraphicsOpacityEffect,
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QStyle,
                                QStyledItemDelegate, QTabBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import AUTHOR, NAME, NAME_AR, VERSION, clip, dialogs as D
-from . import theme
+from . import shell, theme
 from .ipc import Engine, Jobs, RenderPool
 from .textutil import fold
 from .theme import T
@@ -357,9 +358,15 @@ class Tab(QWidget):
         except OSError:
             pass
         self.saving = True
+        chip = self.main.savew
+        try:
+            chip.begin(dst, os.path.getsize(self.path))
+        except OSError:
+            chip.begin(dst, 1 << 20)
 
         def free():
             self.saving = False
+            chip.on and chip.stop()
             if self.later:
                 QTimer.singleShot(0, self.later.pop(0))
 
@@ -367,7 +374,7 @@ class Tab(QWidget):
             e = info["enc"] if enc == "keep" else enc
             if info["same"] and dst == first and enc == "keep" and not getattr(self, "forced_dirty", False) and os.path.exists(dst):
                 free()
-                self.toast(T("Already saved, nothing new", "محفوظ، مفيش تعديل جديد"))
+                chip.done(T("Already saved", "محفوظ أصلًا"))
                 return then() if then else None
 
             def done(r, err):
@@ -394,12 +401,11 @@ class Tab(QWidget):
                         self.apply(r["state"])
                     self.main.add_recent(dst)
                     free()
+                    chip.done()
                     if dst != first:
                         self.main.saved_card(dst)
                     elif passing(dst):
                         self.toast(self.inside() or T("Saved", "اتحفظ"), (T("Keep a copy", "احفظ نسخة عندي"), self.save_dialog))
-                    else:
-                        self.toast(T("Saved", "اتحفظ"))
                     if then:
                         then()
                 self.main.engine.call("saved", self.did, a, fin)
@@ -1072,6 +1078,130 @@ class Toast(QFrame):
             self.main.slide(self)
 
 
+class SaveChip(QFrame):
+    """Beside the zoom box: a bar while a file is being saved, then "Saved" in green for two seconds."""
+
+    def __init__(self, main):
+        super().__init__(main.stage, objectName="zoom")
+        self.main, self.file, self.full, self.part, self.on, self.ok = main, "", 1, 0, False, False
+        h = QHBoxLayout(self)
+        h.setContentsMargins(14, 7, 14, 9)
+        h.setSpacing(7)
+        self.tick = QLabel()
+        self.l = QLabel()
+        h.addWidget(self.tick)
+        h.addWidget(self.l)
+        self.beat = QTimer(self, interval=30)
+        self.beat.timeout.connect(self.look)
+        self.t = QTimer(self, singleShot=True)
+        self.t.timeout.connect(self.fade)
+        self.fx = QGraphicsOpacityEffect(self)
+        self.fx.setEnabled(False)
+        self.setGraphicsEffect(self.fx)
+        self.out = QPropertyAnimation(self.fx, b"opacity", self)
+        self.out.setDuration(350)
+        self.out.setStartValue(1.0)
+        self.out.setEndValue(0.0)
+        self.out.finished.connect(self.gone)
+        self.hide()
+
+    def say(self, text, ok):
+        self.t.stop()
+        self.out.stop()
+        self.fx.setEnabled(False)
+        self.ok = ok
+        green = "#3DDC84" if theme.is_dark() else "#14803C"
+        self.green = QColor(green)
+        self.tick.setVisible(ok)
+        self.tick.setPixmap(self.check(theme.px(16)) if ok else QPixmap())
+        self.l.setText(text)
+        self.l.setStyleSheet(f"font-weight:600;color:{green if ok else theme.C['text']};")
+        self.adjustSize()
+        new = not self.isVisible()
+        self.show()
+        self.main.place()
+        if new:
+            self.main.slide(self)
+
+    def check(self, n):
+        """Drawn, not typed: not every font has the sign."""
+        k = self.devicePixelRatioF()
+        m = QPixmap(round(n * k), round(n * k))
+        m.setDevicePixelRatio(k)
+        m.fill(Qt.transparent)
+        p = QPainter(m)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(self.green, n * .15, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(n * .16, n * .54), QPointF(n * .41, n * .78), QPointF(n * .85, n * .26)])
+        p.end()
+        return m
+
+    def begin(self, dst, size):
+        """dst: the file being made; its growing copy shows how far it is."""
+        self.file, self.full, self.part, self.on, self.t0 = dst + ".waraqa.tmp", max(1, size), 0, True, time.perf_counter()
+        self.beat.start()
+
+    def look(self):
+        t = time.perf_counter() - self.t0
+        try:
+            got = os.path.getsize(self.file) / self.full
+        except OSError:
+            got = 0
+        # part of the work is before the first byte is written: creep on, never back, and never claim to be done
+        self.part = max(self.part, min(.95, max(got * .95, .7 * (1 - math.exp(-t / 4)))))
+        if t > .15:
+            if self.ok or not self.isVisible():
+                self.say("", False)
+            text = T("Saving", "بيحفظ") + f"  {round(self.part * 100)}%"
+            wide = self.l.width()
+            self.l.setText(text)
+            self.l.setMinimumWidth(max(self.l.minimumWidth(), self.l.sizeHint().width()))
+            if self.l.minimumWidth() != wide:
+                self.main.place()
+            self.update()
+
+    def done(self, text=""):
+        self.stop()
+        self.say(text or T("Saved", "اتحفظ"), True)
+        self.t.start(2000)
+
+    def stop(self):
+        """The work ended, well or not."""
+        self.on = False
+        self.beat.stop()
+        self.l.setMinimumWidth(0)
+        if not self.ok:
+            self.hide()
+
+    def fade(self):
+        if self.main.settings.value("motion", "1") != "1":
+            return self.gone()
+        self.fx.setOpacity(1)
+        self.fx.setEnabled(True)
+        self.out.start()
+
+    def gone(self):
+        self.fx.setEnabled(False)
+        self.ok = False
+        self.hide()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.on:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            r = QRectF(12, self.height() - 7, self.width() - 24, 3)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.C["line"]))
+            p.drawRoundedRect(r, 1.5, 1.5)
+            done = QRectF(r)
+            done.setWidth(r.width() * self.part)
+            if theme.LANG == "ar":
+                done.moveRight(r.right())
+            p.setBrush(QColor(theme.C["accent"]))
+            p.drawRoundedRect(done, 1.5, 1.5)
+
+
 class Card(QFrame):
     """Result of something that left the page: a small preview, words that say what happened, and what to do next."""
 
@@ -1416,6 +1546,7 @@ class Home(QWidget):
 
 class Bridge(QObject):
     files = Signal(list)
+    do = Signal(str, list)
 
 
 class Main(QMainWindow):
@@ -1523,7 +1654,7 @@ class Main(QMainWindow):
             ("save", "save", g_file, "Save", "حفظ", "Ctrl+S", one(lambda t: t.save()), ""),
             ("saveas", "saveas", g_file, "Save as", "حفظ باسم", "Ctrl+Shift+S", one(lambda t: t.save_dialog()), ""),
             ("print", "print", g_file, "Print", "طباعة", "Ctrl+P", self.print_, "printer"),
-            ("merge", "merge", g_file, "Merge files", "دمج ملفات", "", self.merge, "combine join"),
+            ("merge", "merge", g_file, "Merge files", "دمج ملفات", "", lambda: self.merge(), "combine join"),
             ("undo", "undo", g_file, "Undo", "تراجع", "Ctrl+Z", one(lambda t: t.undo()), ""),
             ("redo", "redo", g_file, "Redo", "إعادة", "Ctrl+Y", one(lambda t: t.redo()), ""),
             ("find", "search", g_file, "Find", "بحث", "Ctrl+F", lambda: self.find.open_(), "search"),
@@ -1689,6 +1820,7 @@ class Main(QMainWindow):
         self.zoomb.setText("20000%")                     # room for the biggest number, so nothing is cut and the buttons beside it stay put
         self.zoomb.ensurePolished()
         self.zoomb.setMinimumWidth(max(theme.px(52), self.zoomb.sizeHint().width()))
+        self.savew = SaveChip(self)
         self.caps = Caps(self)
         self.find = Find(self)
         self.toast_ = Toast(self)
@@ -1751,6 +1883,7 @@ class Main(QMainWindow):
 
     def toggle_lang(self):
         self.settings.setValue("lang", "en" if theme.LANG == "ar" else "ar")
+        shell.sync(self.settings)
         self.look()
 
     def open_settings(self, page=0):
@@ -1785,24 +1918,36 @@ class Main(QMainWindow):
             u.lost.connect(lambda e: last().load_failed(e))
         return self.hub.updater
 
-    def look_for_update(self):
-        """Once a day, by itself. No connection, no word about it."""
+    def look_for_update(self, first=False):
+        """At every start, and once a day in one that stays open. No connection, no word about it."""
         try:
-            last = int(self.settings.value("updlast", 0))
+            last = 0 if first else int(self.settings.value("updlast", 0))
         except ValueError:
             last = 0
         if self.can_update() and self.settings.value("updates", "1") == "1" and not 0 <= time.time() - last < 20 * 3600 and not self.hub.last.reading:
             self.updater().look()
 
+    def not_now(self, v):
+        """"Later" means later: this version is not mentioned again before tomorrow."""
+        self.card.hide()
+        self.settings.setValue("updwait", f"{v} {int(time.time())}")
+
+    def put_off(self, v):
+        try:
+            old, at = str(self.settings.value("updwait", "")).split()
+            return old == v and 0 <= time.time() - int(at) < 20 * 3600
+        except ValueError:
+            return False
+
     def offer(self, m):
         self.settings.setValue("updlast", int(time.time()))
-        if self.hub.updater.loading:
+        if self.hub.updater.loading or self.put_off(m["version"]):
             return
         self.hub.new = m
         text = m["notes"][theme.LANG] or T("Your files and settings stay as they are.", "ملفاتك وإعداداتك هتفضل زي ما هي.")
         mb = max(1, round(m["size"] / 1e6))
-        self.card.show_(T(f"Version {m['version']} is out", f"نزلت نسخة جديدة {m['version']}"), text + "\n" + T(f"Download: {mb} MB", f"حجم التنزيل: {mb} ميجا"), None,
-                        [(T("Update now", "حدّث دلوقتي"), self.get_update), (T("Later", "بعدين"), self.card.hide)], 60, good=False)
+        self.card.show_(T(f"There is an update: {m['version']}. Install it now?", f"فيه نسخة {m['version']} جديدة، تحدّث دلوقتي؟"), text + "\n" + T(f"Download: {mb} MB", f"حجم التنزيل: {mb} ميجا"), None,
+                        [(T("Update now", "حدّث دلوقتي"), self.get_update), (T("Later", "بعدين"), lambda: self.not_now(m["version"]))], 3600, good=False)
 
     def get_update(self):
         self.card.hide()
@@ -1901,7 +2046,7 @@ class Main(QMainWindow):
     def place(self):
         s, m, mode = self.stage.size(), 14, self.dock_mode
         has = self.tab() is not None
-        floats = (self.dock, self.zoomw, self.readw, self.caps, self.find, self.toast_, self.card, self.palette)
+        floats = (self.dock, self.zoomw, self.readw, self.savew, self.caps, self.find, self.toast_, self.card, self.palette)
         for w in floats:
             a = getattr(w, "anim", None)
             if a:
@@ -1913,7 +2058,7 @@ class Main(QMainWindow):
         self.readw.setVisible(has and self.reading and awake)
         if self.reading:
             self.caps.hide()
-        for w in (self.dock, self.zoomw, self.readw, self.caps, self.toast_, self.find, self.card):
+        for w in (self.dock, self.zoomw, self.readw, self.savew, self.caps, self.toast_, self.find, self.card):
             w.adjustSize()
         low = s.height() - m
         self.readw.move((s.width() - self.readw.width()) // 2, s.height() - self.readw.height() - 18)
@@ -1928,6 +2073,8 @@ class Main(QMainWindow):
         self.zoomw.move(s.width() - self.zoomw.width() - 26, s.height() - self.zoomw.height() - 18)
         if self.dock.isVisible() and self.zoomw.geometry().adjusted(-8, -8, 8, 8).intersects(self.dock.geometry()):
             self.zoomw.move(s.width() - self.zoomw.width() - 26, m)
+        z = self.zoomw.geometry()
+        self.savew.move(z.right() - self.savew.width() + 1, z.bottom() + 9 if z.y() < s.height() // 2 else z.y() - self.savew.height() - 8)
         cy = y - self.caps.height() - 8
         top = 12
         if mode == "top":                                # options open right under the tools
@@ -1960,6 +2107,11 @@ class Main(QMainWindow):
         self.toast_.show_(text, action, progress)
 
     def explain(self, err, tab=None):
+        kind, _, name = str(err).partition(": ")
+        if kind == "password" and name:
+            return self.toast(T(f"{name} has a password. Open it on its own first.", f"الملف {name} عليه كلمة سر. افتحه لوحده الأول."))
+        if kind == "no-print":
+            return self.toast(T(f"The author does not allow printing {name}.", f"صاحب الملف {name} مانع طباعته."))
         known = {"locked": T("The author locked editing on this file.", "صاحب الملف قافل التعديل عليه."),
                  "last page": T("A file needs at least one page.", "لازم يفضل في الملف صفحة واحدة على الأقل."),
                  "password": T("That file has a password. Open it on its own first.", "الملف ده عليه كلمة سر. افتحه لوحده الأول."),
@@ -2638,12 +2790,12 @@ class Main(QMainWindow):
             t.snapshot(lambda s: self.job("extract", {"file": s["file"], "dst": f, "pages": rows, "each": each}, T("Extracting", "بيستخرج"),
                                           lambda r: self.saved_card(r["dst"], many=len(rows) if each else 0)))
 
-    def merge(self):
-        t = self.tab()
-        d = D.MergeDialog(self, [t.path] if t and t.ready and not t.save_as else [])
+    def merge(self, files=None):
+        t = None if files else self.tab()
+        d = D.MergeDialog(self, files or ([t.path] if t and t.ready and not t.save_as else []))
         if d.exec():
             fs = d.files()
-            f, _ = QFileDialog.getSaveFileName(self, "", os.path.join(os.path.dirname(t.out("")) if t and passing(fs[0]) else os.path.dirname(fs[0]), T("Merged", "مدموج") + ".pdf"), D.DLG_PDF)
+            f, _ = QFileDialog.getSaveFileName(self, "", os.path.join(shell.place(self, fs[:1]) or os.path.dirname(fs[0]), T("Merged", "مدموج") + ".pdf"), D.DLG_PDF)
             if f:
                 self.job("merge", {"paths": fs, "dst": f}, T("Merging", "بيدمج"), lambda r: (self.open_files([r["dst"]]), self.saved_card(r["dst"])))
 
@@ -2721,12 +2873,16 @@ class Main(QMainWindow):
                      T("Reading the words", "بيقرا الكلام"), done, stop=True)
         t.snapshot(go)
 
-    def compress(self):
-        t = self.tab()
+    def ask_quality(self):
         d = D.Dialog(self, T("Make file smaller", "تصغير حجم الملف"), T("Continue", "كمّل"),
                      T("Saves a new copy. The original stays as it is.", "بيحفظ نسخة جديدة، والأصل بيفضل زي ما هو."))
         q = d.combo(T("Picture quality", "جودة الصور"), [(T("High (220 DPI)", "عالية (220 DPI)"), "high"), (T("Medium (150 DPI)", "متوسطة (150 DPI)"), "medium"),
                                                         (T("Small (100 DPI)", "أصغر حجم (100 DPI)"), "low")], "medium")
+        return d, q
+
+    def compress(self):
+        t = self.tab()
+        d, q = self.ask_quality()
         if not d.exec():
             return
         f, _ = QFileDialog.getSaveFileName(self, "", t.out(T("_small", "_مضغوط") + ".pdf"), D.DLG_PDF)
@@ -2900,7 +3056,10 @@ def listen(bridge):
             c = srv.accept()
             files = json.loads(c.recv_bytes(1 << 20))
             c.close()
-            bridge.files.emit([f for f in files if isinstance(f, str)])
+            if isinstance(files, dict):
+                bridge.do.emit(str(files.get("do")), [f for f in files.get("files", []) if isinstance(f, str)])
+            else:
+                bridge.files.emit([f for f in files if isinstance(f, str)])
         except (OSError, EOFError, ValueError):
             time.sleep(.05)
         except RuntimeError:
@@ -2949,7 +3108,7 @@ def make_app():
     return app, s
 
 
-def run(ctx, warm, files, t0):
+def run(ctx, warm, files, t0, do=None):
     os.makedirs(TEMP, exist_ok=True)
     app, s = make_app()
     w = Main(ctx, warm, s)
@@ -2960,15 +3119,18 @@ def run(ctx, warm, files, t0):
         w.hub.last.front()
         w.hub.last.open_files(fs)
     b.files.connect(incoming)
+    b.do.connect(lambda verb, fs: shell.do(w.hub.last, verb, fs))
     threading.Thread(target=listen, args=(b,), daemon=True).start()
     w.show()
     w.open_files(files)
     w.came_back()
+    if do:
+        QTimer.singleShot(0, lambda: shell.do(w, do["do"], do["files"]))
     day = QTimer()
     day.timeout.connect(lambda: hub.last.look_for_update())
     if not os.environ.get("SONIC_BENCH"):
         day.start(3 * 3600 * 1000)
-        QTimer.singleShot(int(os.environ.get("WARAQA_LOOK", 12000)), lambda: hub.last.look_for_update())
+        QTimer.singleShot(int(os.environ.get("WARAQA_LOOK", 2500)), lambda: hub.last.look_for_update(True))
     if files:
         QTimer.singleShot(0, w.credit)
     bench = os.environ.get("SONIC_BENCH")          # writes start-up timings, used by the tests

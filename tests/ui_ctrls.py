@@ -13,7 +13,7 @@ def idle(t, n=10): return until(lambda: not t.dirty and not t.flying and not t.s
 def ctrls(): w.actions_["save"].trigger()
 def add(t, s): t.op("add_text", uid=t.view.pages[0].uid, pt=(80, 300), text=s, style=dict(w.styles["text"]))
 f, t = fresh("a"); u = t.view.pages[0].uid
-check("save is ready from the start", w.actions_["save"].isEnabled() and w.actions_["save"].shortcut().toString() == "Ctrl+S"); ctrls(); check("nothing new: says so", until(lambda: w.toast_.isVisible() and "new" in w.toast_.l.text(), 4), w.toast_.l.text())
+check("save is ready from the start", w.actions_["save"].isEnabled() and w.actions_["save"].shortcut().toString() == "Ctrl+S"); ctrls(); check("nothing new: says so", until(lambda: w.savew.isVisible() and w.savew.l.text() in ("Already saved", "محفوظ أصلًا"), 4), w.savew.l.text())
 t.view.open_text(u, (80, 300)); t.view.editor.setPlainText("typing"); ctrls(); check("words still being typed are saved", idle(t) and "typing" in text(f)); check("same file, no question", not asked and os.path.samefile(t.path, f) and not boxes, (asked, t.path, f, boxes, t.dirty, t.flying, t.saving, text(f))); check("says where", until(lambda: "WhatsApp" in w.toast_.l.text(), 2), w.toast_.l.text())
 add(t, "one"); ctrls(); add(t, "two"); ctrls(); check("twice quickly: both are in", idle(t) and "one" in text(f) and "two" in text(f), text(f))
 h = open(f, "rb"); add(t, "three"); ctrls(); check("another program only reading it does not stop it", idle(t)); h.close(); check("is in", "three" in text(f), (text(f), boxes, t.dirty, t.saving)); check("no leftovers", [x for x in os.listdir(W) if "tmp" in x] == [])

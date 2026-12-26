@@ -26,16 +26,32 @@ def hand_over(files):
         return False
 
 
+def ordered(args):
+    """--do=merge --list=file: from the menu of a right click. The list was written for this start only."""
+    a = dict(x[2:].split("=", 1) for x in args if x.startswith("--") and "=" in x)
+    if "do" not in a or "list" not in a:
+        return None
+    try:
+        with open(a["list"], encoding="utf8") as f:
+            files = f.read().split("\n")
+        if os.path.basename(a["list"]).startswith("waraqa-menu-"):
+            os.remove(a["list"])
+    except (OSError, ValueError):
+        files = []
+    return {"do": a["do"], "files": [os.path.abspath(f) for f in files if f]}
+
+
 def main():
     if "--selftest" in sys.argv:
         from .selftest import run
         return run(mp.get_context("spawn"), sys.argv[sys.argv.index("--selftest") + 1:])
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     files = [os.path.abspath(a) for a in args if os.path.exists(a)]
-    if "--new" not in sys.argv and hand_over(files):
+    do = ordered(sys.argv[1:])
+    if "--new" not in sys.argv and hand_over(do or files):
         return 0
     from . import procs
     ctx = mp.get_context("spawn")
     warm = {"engine": procs.spawn(ctx, "engine"), "render": [procs.spawn(ctx, "render")]}
     from .app import run
-    return run(ctx, warm, files, T0)
+    return run(ctx, warm, files, T0, do)

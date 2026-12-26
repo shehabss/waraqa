@@ -2,10 +2,10 @@
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Drawing.Drawing2D;
 using System.IO; using System.IO.Compression; using System.Reflection; using System.Threading; using System.Windows.Forms; using Microsoft.Win32;
 using System.Runtime.InteropServices;
-[assembly: AssemblyTitle("Waraqa Setup")] [assembly: AssemblyProduct("Waraqa")] [assembly: AssemblyVersion("1.11.0.0")] [assembly: AssemblyCompany("Shehab Ismail")]
+[assembly: AssemblyTitle("Waraqa Setup")] [assembly: AssemblyProduct("Waraqa")] [assembly: AssemblyVersion("1.12.0.0")] [assembly: AssemblyCompany("Shehab Ismail")]
 
 static class Core {
-  public const string Version = "1.11.0", Author = "Shehab Ismail", AuthorAr = "شهاب اسماعيل";
+  public const string Version = "1.12.0", Author = "Shehab Ismail", AuthorAr = "شهاب اسماعيل";
   // Prog keeps the id from before the rename: people who made the program their default for PDF keep that choice
   public const string Name = "Waraqa", Prog = "SonicPDF.Document", OldName = "Sonic PDF", OldKey = "SonicPDF";
   public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", Name);
@@ -112,7 +112,17 @@ static class Core {
     Set(u, "DisplayName", Name); Set(u, "DisplayVersion", Version); Set(u, "Publisher", Author); Set(u, "DisplayIcon", Exe + ",0");
     Set(u, "InstallLocation", Dir); Set(u, "UninstallString", "\"" + un + "\""); Set(u, "NoModify", 1); Set(u, "NoRepair", 1);
     Set(u, "EstimatedSize", (int)(Size(Dir) / 1024));
+    if (RightClick()) Menu("/on " + Lang);
     SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+  }
+
+  // "Waraqa" in the menu of a right click on files; switched off in the program's settings it stays off
+  static bool RightClick() {
+    try { foreach (var l in File.ReadAllLines(Path.Combine(Data, "settings.ini"))) if (l.Trim() == "rightclick=0") return false; } catch { }
+    return true;
+  }
+  static void Menu(string what) {
+    try { using (var p = Process.Start(new ProcessStartInfo(Path.Combine(Dir, "Menu.exe"), what) { UseShellExecute = false })) p.WaitForExit(8000); } catch { }
   }
 
   static long Size(string d) { long n = 0; foreach (var f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) n += new FileInfo(f).Length; return n; }
@@ -122,6 +132,7 @@ static class Core {
     bool ours = Ours();
     if (File.Exists(Exe)) File.Delete(Exe);          // first: if it is in use nothing else has been touched yet
     if (!Portable) {
+      Menu("/off");
       foreach (var k in new[] { @"Software\Classes\" + Prog, @"Software\Classes\Applications\Waraqa.exe", @"Software\Waraqa",
                                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Waraqa" })
         Registry.CurrentUser.DeleteSubKeyTree(k, false);
@@ -133,7 +144,7 @@ static class Core {
       SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
     }
     string lib = Path.Combine(Dir, "_internal");
-    if (ours) { try { Wipe(lib); } catch { } }
+    if (ours) { try { Wipe(lib); foreach (var n in new[] { "Menu.exe", "Reader.exe" }) File.Delete(Path.Combine(Dir, n)); } catch { } }
     removed = ours;
   }
 

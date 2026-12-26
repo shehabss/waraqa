@@ -3,7 +3,7 @@ import json
 import time
 from types import SimpleNamespace
 
-from PySide6.QtCore import QAbstractListModel, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QAbstractAnimation, QAbstractListModel, QEasingCurve, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QListView, QStyle, QStyledItemDelegate
 
@@ -64,15 +64,28 @@ class ThumbDelegate(QStyledItemDelegate):
             p.drawRoundedRect(QRectF(o.rect).adjusted(3, 3, -3, -3), 11, 11)
         w, h = self.size_of(pg)
         r = QRectF(o.rect.center().x() - w / 2, o.rect.y() + 11, w, h)
-        p.setPen(QPen(QColor(C["accent"] if cur else C["line"]), 2 if cur else 1))
-        p.setBrush(Qt.white)
-        p.drawRect(r.adjusted(-1, -1, 1, 1))
+        if cur:                                     # the page on screen: easy to find while the list runs by
+            p.setPen(QPen(QColor(C["accent"]), 3.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.white)
+            p.drawRoundedRect(r.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
+        else:
+            p.setPen(QPen(QColor(C["line"]), 1))
+            p.setBrush(Qt.white)
+            p.drawRect(r.adjusted(-1, -1, 1, 1))
         th = t.thumbs.get(pg.uid)
         if th:
             p.drawImage(r, th[1])
-        p.setPen(QColor(C["accent"] if cur else C["dim"]))
-        p.setFont(theme.font(12))
-        p.drawText(QRectF(o.rect.x(), r.bottom() + 3, o.rect.width(), 20), Qt.AlignCenter, str(i.row() + 1))
+        f, n = theme.font(12), str(i.row() + 1)
+        f.setBold(cur)
+        p.setFont(f)
+        low = QRectF(o.rect.x(), r.bottom() + 6, o.rect.width(), 19)
+        if cur:
+            wide = max(26, p.fontMetrics().horizontalAdvance(n) + 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(C["accent"]))
+            p.drawRoundedRect(QRectF(low.center().x() - wide / 2, low.y(), wide, low.height()), 9, 9)
+        p.setPen(QColor(C["on"] if cur else C["dim"]))
+        p.drawText(low, Qt.AlignCenter, n)
         p.restore()
 
 
@@ -82,6 +95,8 @@ class PageList(QListView):
         self.side, self.main = side, side.main
         self.cols, self.drag, self.line, self.spin = 1, None, None, 0
         self.fly = set()
+        self.glide = QPropertyAnimation(self.verticalScrollBar(), b"value", self)
+        self.glide.setEasingCurve(QEasingCurve.OutCubic)
         self.setModel(ThumbModel(side))
         self.setItemDelegate(ThumbDelegate(self))
         self.setFlow(QListView.LeftToRight)
@@ -98,6 +113,7 @@ class PageList(QListView):
         self.tick = QTimer(self, interval=16)
         self.tick.timeout.connect(self.step)
         self.push, self.since = 0, 0
+        self.verticalScrollBar().sliderPressed.connect(self.glide.stop)
 
     # ---- size ------------------------------------------------------------------
     def cell(self):
@@ -111,6 +127,7 @@ class PageList(QListView):
 
     def relay(self, keep=True):
         """New sizes: lay out again with the same page on top."""
+        self.glide.stop()
         top = self.span()[0] if keep else -1
         self.scheduleDelayedItemsLayout()
         self.executeDelayedItemsLayout()
@@ -346,6 +363,7 @@ class PageList(QListView):
         b = self.verticalScrollBar()
         old = b.value()
         if v:
+            self.glide.stop()
             b.setValue(round(old + v))
         return b.value() != old
 
@@ -435,9 +453,32 @@ class PageList(QListView):
                 self.side.bigger(1 if self.spin > 0 else -1)
                 self.spin = 0
             return e.accept()
-        super().wheelEvent(e)
-        if self.drag and self.drag.at:
-            self.track(self.drag.at)
+        px, dy = e.pixelDelta().y(), e.angleDelta().y()
+        if px or not dy or self.drag:                # a touchpad is smooth by itself
+            self.glide.stop()
+            super().wheelEvent(e)
+            if self.drag and self.drag.at:
+                self.track(self.drag.at)
+            return
+        self.roll(-dy * .9)
+        e.accept()
+
+    def roll(self, d):
+        """One notch of the wheel: a short glide. The next one goes on from where this one is heading."""
+        b = self.verticalScrollBar()
+        going = self.glide.state() == QAbstractAnimation.Running
+        to = max(b.minimum(), min(b.maximum(), round((self.glide.endValue() if going else b.value()) + d)))
+        self.glide.stop()
+        if self.main.settings.value("motion", "1") != "1":
+            return b.setValue(to)
+        self.glide.setDuration(230)
+        self.glide.setStartValue(b.value())
+        self.glide.setEndValue(to)
+        self.glide.start()
+
+    def scrollTo(self, i, hint=QAbstractItemView.EnsureVisible):
+        self.glide.stop()
+        super().scrollTo(i, hint)
 
     # ---- files dropped from Explorer -------------------------------------------------------
     def dragEnterEvent(self, e):

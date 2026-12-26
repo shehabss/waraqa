@@ -22,13 +22,14 @@ Android 10 or newer. Open the file on the phone and allow the install when it as
 - Highlights along the words, or by hand like a real highlighter
 - An eraser that rubs out just the bit you pass over of what you drew
 - Review tools: clouds, shapes, notes, measuring, snipping
+- Right click files in a folder to merge, convert, shrink or print them (Windows)
 - Exports pages as pictures at 300, 600 or 1200 DPI
 - Reorders pages and drags them from one file to another
 - Reading mode with warm, grey and night colours
 
 ### Updates
 
-Waraqa looks for a new version once a day and updates with one click. Nothing about you or your files is sent, and you can switch this off in Settings.
+Waraqa looks for a new version when it opens and asks whether to update now or later. Nothing about you or your files is sent, and you can switch this off in Settings.
 
 ### Build from source
 
@@ -64,13 +65,14 @@ powershell -ExecutionPolicy Bypass -File build_tools\build.ps1
 - هايلايت على الكلام نفسه، أو بإيدك زي القلم
 - استيكة بتمسح الحتة اللي بتعدّي عليها بس من اللي رسمته
 - مراجعة: سحابة وأشكال وملاحظات وقياس وقص صورة
+- كليك يمين على الملفات من بره: دمج وتحويل وتصغير وطباعة (ويندوز)
 - تصدير الصفحات صور 300 أو 600 أو 1200 DPI
 - ترتيب الصفحات وسحبها من ملف لملف
 - وضع قراءة بألوان مريحة للعين وليلي
 
 ### التحديثات
 
-ورقة بتدوّر على نسخة جديدة مرة في اليوم وبتتحدّث بدوسة. مش بتبعت أي حاجة عنك أو عن ملفاتك، وتقدر تقفل ده من الإعدادات.
+ورقة بتدوّر على نسخة جديدة كل ما تفتحها، وبتسألك تحدّث دلوقتي ولا بعدين. مش بتبعت أي حاجة عنك أو عن ملفاتك، وتقدر تقفل ده من الإعدادات.
 
 </div>
 

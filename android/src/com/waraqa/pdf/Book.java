@@ -469,13 +469,14 @@ final class Book {
         edit(m.page, p -> {
             PDFAnnotation[] all = p.getAnnotations();
             if (all == null || m.index >= all.length) return;
-            if (remove) p.deleteAnnotation(all[m.index]); else { how.got(all[m.index]); finish(all[m.index]); }
+            if (remove) p.deleteAnnotation(all[m.index]); else { back = Matrix.Inverted(p.getTransform()); how.got(all[m.index]); finish(all[m.index]); }
         }, done);
     }
 
     /** Highlights the way a real highlighter leaves them: straight ends and one even colour. The library draws them bulging at the sides. */
     void finish(PDFAnnotation a) { finish(pdf, a); }
     static void finish(PDFDocument d, PDFAnnotation a) {
+        if (a.getType() == PDFAnnotation.TYPE_STAMP) return;                                    // its look is ours, see box()
         a.update();
         PDFObject o = a.getObject(), sub = o.get("Subj"), ap = o.get("AP").get("N"), c = o.get("C"); boolean mark = a.getType() == PDFAnnotation.TYPE_HIGHLIGHT;
         if (!mark && !(a.getType() == PDFAnnotation.TYPE_INK && sub.isString() && "Marker".equals(sub.asString())) || !ap.isStream() || !c.isArray()) return;
@@ -496,11 +497,19 @@ final class Book {
     }
     private static void nums(StringBuilder s, PDFObject l, int at, int n) { for (int i = 0; i < n; i++) s.append(String.format(Locale.ROOT, "%.4f ", l.get(at + i).asFloat())); }
 
+    private static Matrix back;                         // from the page as seen to the page as stored
+    /** A stamp (typed text, a signature, a photo) is never moved with setRect: after that the library draws its own stamp, the word "DRAFT", in its place. */
+    private static void box(PDFAnnotation a, Rect r) {
+        if (a.getType() != PDFAnnotation.TYPE_STAMP) { a.setRect(r); return; }
+        Rect q = r.transform(back); PDFObject l = a.getObject().get("Rect");
+        float[] v = {Math.min(q.x0, q.x1), Math.min(q.y0, q.y1), Math.max(q.x0, q.x1), Math.max(q.y0, q.y1)}; for (int i = 0; i < 4; i++) l.put(i, v[i]);
+    }
+
     static void shift(PDFAnnotation a, float dx, float dy) {
         if (a.hasLine()) { Point[] l = a.getLine(); a.setLine(new Point(l[0].x + dx, l[0].y + dy), new Point(l[1].x + dx, l[1].y + dy)); }
         else if (a.hasInkList()) { Point[][] k = a.getInkList(); for (Point[] s : k) for (Point q : s) { q.x += dx; q.y += dy; } a.setInkList(k); }
         else if (a.hasVertices()) { Point[] v = a.getVertices(); for (Point q : v) { q.x += dx; q.y += dy; } a.setVertices(v); }
-        else if (a.hasRect()) { Rect r = a.getRect(); a.setRect(new Rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy)); }
+        else if (a.hasRect()) { Rect r = a.getRect(); box(a, new Rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy)); }
     }
 
     /** Fit a mark into another box: moves it, and makes it bigger or smaller. */
@@ -511,7 +520,7 @@ final class Book {
         if (a.hasLine()) { Point[] l = a.getLine(); go.accept(l[0]); go.accept(l[1]); a.setLine(l[0], l[1]); }
         else if (a.hasInkList()) { Point[][] k = a.getInkList(); for (Point[] s : k) for (Point q : s) go.accept(q); a.setInkList(k); }
         else if (a.hasVertices()) { Point[] v = a.getVertices(); for (Point q : v) go.accept(q); a.setVertices(v); }
-        else if (a.hasRect()) { Rect r = a.getRect(); Point p = new Point(r.x0, r.y0), q = new Point(r.x1, r.y1); go.accept(p); go.accept(q); a.setRect(new Rect(p.x, p.y, q.x, q.y)); }
+        else if (a.hasRect()) { Rect r = a.getRect(); Point p = new Point(r.x0, r.y0), q = new Point(r.x1, r.y1); go.accept(p); go.accept(q); box(a, new Rect(p.x, p.y, q.x, q.y)); }
     }
 
     static final class Jump { int page = -1; String uri = ""; }

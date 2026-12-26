@@ -21,7 +21,7 @@ import java.util.*;
 import org.json.*;
 
 public class Main extends Activity implements Pv.Host {
-    static final String VERSION = "1.2";
+    static final String VERSION = "1.3";
     static boolean ar;
     static String T(String en, String a) { return ar ? a : en; }
 
@@ -95,7 +95,7 @@ public class Main extends Activity implements Pv.Host {
         pv = new Pv(this); pv.host = this; pv.lineSec = set.getInt("rsec", 7); pv.mode = set.getInt("mode", 0); pv.ratio = set.getFloat("ratio", 100); clearAdds();
         build();
         if (b == null && !handle(getIntent())) recover();
-        look(false);
+        if (b == null) look(false);                      // at every opening; a turned screen is none
     }
     private void language() {
         String l = set.getString("lang", "");
@@ -958,11 +958,13 @@ public class Main extends Activity implements Pv.Host {
     private void web(String u) { if (!u.startsWith(FROM)) return; try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); } catch (ActivityNotFoundException e) { bad(T("Nothing opens it", "مفيش برنامج يفتحه"), e); } }
     private void updates() {
         boolean on = set.getBoolean("upd", true);
-        sheet(T("This is version ", "دي نسخة ") + VERSION, null, new Object[][]{{R.drawable.ic_get, T("Look now", "شوف دلوقتي"), (Runnable) () -> look(true)}, {on ? R.drawable.ic_check : R.drawable.ic_close, on ? T("Looks by itself once a day: on", "بيشوف لوحده مرة في اليوم: شغال") : T("Looks by itself once a day: off", "بيشوف لوحده مرة في اليوم: مقفول"), (Runnable) () -> { set.edit().putBoolean("upd", !on).apply(); updates(); }}});
+        sheet(T("This is version ", "دي نسخة ") + VERSION, null, new Object[][]{{R.drawable.ic_get, T("Look now", "شوف دلوقتي"), (Runnable) () -> look(true)}, {on ? R.drawable.ic_check : R.drawable.ic_close, on ? T("Tells you about new versions: on", "بيقولك على الجديد لوحده: شغال") : T("Tells you about new versions: off", "بيقولك على الجديد لوحده: مقفول"), (Runnable) () -> { set.edit().putBoolean("upd", !on).apply(); updates(); }}});
     }
+    /** "Later" was tapped for this version less than a day ago. */
+    private boolean later(String v) { return v.equals(set.getString("updWait", "")) && Math.abs(System.currentTimeMillis() - set.getLong("updWaitAt", 0)) < 20 * 3600_000L; }
     /** Asks GitHub which version is the newest; sends nothing about the phone or the files. */
     private void look(boolean asked) {
-        if (!asked && (!set.getBoolean("upd", true) || Math.abs(System.currentTimeMillis() - set.getLong("updAt", 0)) < 20 * 3600_000L)) return;
+        if (!asked && !set.getBoolean("upd", true)) return;
         new Thread(() -> {
             String v = "", u = ""; Throwable t = null;
             try {
@@ -974,7 +976,7 @@ public class Main extends Activity implements Pv.Host {
             final Throwable x = t; final String nv = v, nu = u;
             h.post(() -> {
                 if (isDestroyed()) return;
-                if (x == null && newer(nv)) { if (book == null) build(); if (asked) ask(T("Version " + nv + " is out", "نزلت نسخة " + nv), T("It downloads in the browser, then tap it to install. Your settings stay.", "هتنزل من المتصفح، وبعدها دوس عليها تتثبّت. إعداداتك بتفضل زي ما هي."), T("Download", "نزّلها"), () -> web(nu), T("Later", "بعدين"), null); }
+                if (x == null && newer(nv)) { if (book == null) build(); if (asked || !later(nv) && (asking == null || !asking.isShowing())) ask(T("There is an update: " + nv + ". Get it now?", "فيه نسخة " + nv + " جديدة، تنزّلها دلوقتي؟"), T("It downloads in the browser, then tap it to install. Your settings stay.", "هتنزل من المتصفح، وبعدها دوس عليها تتثبّت. إعداداتك بتفضل زي ما هي."), T("Download", "نزّلها"), () -> web(nu), T("Later", "بعدين"), () -> set.edit().putString("updWait", nv).putLong("updWaitAt", System.currentTimeMillis()).apply()); }
                 else if (asked) say(x == null ? T("You have the newest version", "عندك أحدث نسخة") : T("No answer. Is the internet on?", "مفيش رد. النت شغال؟"));
             });
         }).start();
