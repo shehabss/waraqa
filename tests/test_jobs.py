@@ -26,6 +26,18 @@ if __name__ == "__main__":
         jobs.to_text(fitz, {"file": inp, "dst": O + "/t.txt"}, pr); check("text", "المشروع" in open(O + "/t.txt", encoding="utf-8-sig").read())
         d = fitz.open(inp); d[1].insert_text((100, 700), "NEW PART", fontsize=30); d[1].draw_rect(fitz.Rect(70, 495, 280, 610), color=(1, 1, 1), fill=(1, 1, 1)); d.save(O + "/rev.pdf")
         r = jobs.compare(fitz, {"old": inp, "file": O + "/rev.pdf", "dst": O + "/cmp.pdf"}, pr); check("compare", r["changed"] == [2], r["changed"]); fitz.open(O + "/cmp.pdf")[1].get_pixmap(dpi=60).save(O + "/cmp.png")
+    elif part == "big":                                   # soft-edged pictures on A3 at 1200 dpi: drawn in one go MuPDF gives up and the page stays white
+        from PIL import Image; Image.MAX_IMAGE_PIXELS = None
+        im = Image.new("RGBA", (60, 60), (200, 30, 30, 128)); im.putpixel((3, 3), (0, 0, 0, 0)); im.save(O + "/soft.png"); d = fitz.open(); g = d.new_page(width=1191, height=842)
+        for i in range(12): g.insert_image(fitz.Rect(20 + 90 * i, 20 + 60 * i, 100 + 90 * i, 100 + 60 * i), filename=O + "/soft.png")
+        d.save(O + "/soft.pdf"); check("the engine still gives up on it, and that is noticed", jobs.draw(fitz, fitz.open(O + "/soft.pdf")[0], 1200 / 72, False, None) is None)
+        for f, gray, clip in (("png", False, None), ("jpg", True, None), ("png", False, (200, 100, 1100, 800))):
+            r = T(f, lambda: jobs.export_images(fitz, {"file": O + "/soft.pdf", "pages": [0], "dpi": 1200, "fmt": f, "folder": O, "name": "big", "gray": gray, "clip": clip}, pr)); im = Image.open(r["files"][0][0]).convert("L"); X, Y = (clip or (0, 0))[:2]; z = 1200 / 72
+            at = [im.getpixel((int((60 + 90 * i - X) * z), int((60 + 60 * i - Y) * z))) for i in range(3, 11)]; check(f"{f} {gray} {clip}", all(v < 235 for v in at) and im.getpixel((im.width - 50, 50)) == 255, at)
+        from multiprocessing import shared_memory; m = shared_memory.SharedMemory(create=True, size=1191 * 200 * 3); real, jobs.draw = jobs.draw, lambda *a: None
+        try: jobs._band((O + "/soft.pdf", 0, 1, False, 0, 200, 0, 0, 1191, 3, m.name, 0, 1191)); check("never white without a word", False)
+        except RuntimeError as e: check("never white without a word", str(e) == "too-big", e)
+        jobs.draw = real; m.close(); m.unlink()
     elif part == "cadimg":
         r = T("CAD A1 300dpi png", lambda: jobs.export_images(fitz, {"file": S + "/cad.pdf", "pages": [0], "dpi": 300, "fmt": "png", "folder": O, "name": "cad"}, pr)); check("cad", r["files"][0][1] > 9900, r)
     else:

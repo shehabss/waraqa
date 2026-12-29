@@ -61,7 +61,7 @@ def _merge(main, files):
 def _run(main, verb, files, title, **a):
     def done(r):
         made, bad = r["made"], r["bad"]
-        why = {"password": T("has a password", "عليه كلمة سر"), "jpg-too-big": T("too large for JPG", "كبير على JPG")}
+        why = {"password": T("has a password", "عليه كلمة سر"), "jpg-too-big": T("too large for JPG", "كبير على JPG"), "too-big": T("too big at this density", "كبير على الكثافة دي")}
         note = "\n".join(T("", "\u200f") + f"{n}: {why.get(e, T('did not work', 'ما ظبطش'))}" for n, e in bad[:4])
         if len(bad) > 4:
             note += T(f"\nand {len(bad) - 4} more", f"\nوكمان {len(bad) - 4}")

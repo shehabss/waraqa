@@ -244,42 +244,63 @@ def compress(fitz, a, progress):
     return {"dst": a["dst"], "before": before, "after": os.path.getsize(a["dst"])}
 
 
+STRIP = 24e6                                              # pixels drawn at once: far above it MuPDF gives up on a page ("Overly large image") and leaves it white
+
+
+def draw(fitz, page, z, gray, clip):
+    """A pixmap that is whole: MuPDF only notes a limit it ran into and hands back what it has, so its notes are read."""
+    fitz.TOOLS.mupdf_warnings()
+    pm = page.get_pixmap(matrix=fitz.Matrix(z, z), colorspace=fitz.csGRAY if gray else fitz.csRGB, alpha=False, clip=clip)
+    said = fitz.TOOLS.mupdf_warnings()
+    return None if "limit error" in said or "malloc" in said else pm
+
+
 def _band(a):
     """Render rows y0..y1 of a page straight into shared memory (runs in a helper process)."""
     import pymupdf as fitz
     from multiprocessing import shared_memory
-    file, i, z, gray, y0, y1, W, n, name = a
+    file, i, z, gray, y0, y1, X, Y, W, n, name, x0, x1 = a
     m = shared_memory.SharedMemory(name=name)
     fitz.TOOLS.set_graphics_min_line_width(1)
     page = fitz.open(file)[i]
-    pm = page.get_pixmap(matrix=fitz.Matrix(z, z), colorspace=fitz.csGRAY if gray else fitz.csRGB, alpha=False,
-                         clip=fitz.Rect(0, y0 / z, page.rect.width, y1 / z))
-    src = pm.samples_mv
-    w = min(W, pm.width) * n
-    for r in range(pm.height):
-        Y = pm.y + r
-        if y0 <= Y < y1:
-            o = Y * W * n
-            m.buf[o:o + w] = src[r * pm.stride:r * pm.stride + w]
-    del src
-    m.close()
+    step, y = max(64, int(STRIP // W)), y0
+    try:
+        while y < y1:
+            e = min(y1, y + step)
+            pm = draw(fitz, page, z, gray, fitz.Rect(x0, y / z, x1, e / z))
+            if pm is None:
+                if step <= 64:
+                    raise RuntimeError("too-big")
+                step = max(64, step // 4)
+                continue
+            src, dx = pm.samples_mv, max(0, pm.x - X)
+            w, skip = min(W - dx, pm.width) * n, max(0, X - pm.x) * n
+            w = min(w, pm.stride - skip)
+            for r in range(pm.height):
+                if y <= pm.y + r < e:
+                    o = ((pm.y + r - Y) * W + dx) * n
+                    m.buf[o:o + w] = src[r * pm.stride + skip:r * pm.stride + skip + w]
+            del src, pm
+            y = e
+    finally:
+        m.close()
 
 
-def heavy_image(fitz, file, i, page, z, gray):
-    """Split one dense sheet between CPU cores. Returns a PIL image."""
+def heavy_image(fitz, file, i, rect, z, gray):
+    """Split one dense or very large sheet between CPU cores. Returns a PIL image."""
     import multiprocessing as mp
     from multiprocessing import shared_memory
 
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
-    r = (page.rect * fitz.Matrix(z, z)).irect
+    r = (rect * fitz.Matrix(z, z)).irect
     W, H, n = r.width, r.height, 1 if gray else 3
     m = shared_memory.SharedMemory(create=True, size=W * H * n)
     try:
         k = min(5, max(2, (os.cpu_count() or 4) // 2))
-        ys = [H * j // k for j in range(k + 1)]
+        ys = [r.y0 + H * j // k for j in range(k + 1)]
         with mp.get_context("spawn").Pool(k) as pool:
-            pool.map(_band, [(file, i, z, gray, ys[j], ys[j + 1], W, n, m.name) for j in range(k)])
+            pool.map(_band, [(file, i, z, gray, ys[j], ys[j + 1], r.x0, r.y0, W, n, m.name, rect.x0, rect.x1) for j in range(k)])
         view = m.buf[:W * H * n]
         im = Image.frombytes("L" if gray else "RGB", (W, H), view)
         view.release()
@@ -292,14 +313,13 @@ def heavy_image(fitz, file, i, page, z, gray):
 def export_images(fitz, a, progress):
     """a: file, pages, dpi, fmt png/jpg/tif, gray, folder, name, clip"""
     d = fitz.open(a["file"])
-    dpi, fmt = a["dpi"], a["fmt"]
-    cs = fitz.csGRAY if a.get("gray") else fitz.csRGB
+    dpi, fmt, gray = a["dpi"], a["fmt"], bool(a.get("gray"))
     fitz.TOOLS.set_aa_level(8)
     out, lowered = [], False
     for k, i in enumerate(a["pages"]):
         page = d[i]
         r = fitz.Rect(a["clip"]) & page.rect if a.get("clip") else page.rect
-        use = real_dpi(r.width, r.height, dpi, a.get("gray"))
+        use = real_dpi(r.width, r.height, dpi, gray)
         if use < dpi:
             lowered = min(lowered or use, use)
         name = a["name"] + (f"_{i + 1:0{len(str(d.page_count))}d}" if a.get("number", True) else "")
@@ -307,19 +327,20 @@ def export_images(fitz, a, progress):
         if fmt == "jpg" and max(r.width, r.height) * use / 72 > 65000:
             raise RuntimeError("jpg-too-big")
         px = r.width * r.height * (use / 72) ** 2
-        if px > 12e6 and not a.get("clip"):
+        heavy = px > 2 * STRIP
+        if not heavy and px > 12e6 and not a.get("clip"):
             t = time.perf_counter()
             page.get_displaylist()
-            if time.perf_counter() - t > .12:
-                im = heavy_image(fitz, a["file"], i, page, use / 72, bool(a.get("gray")))
-                opt = {"png": {"compress_level": 1}, "jpg": {"quality": 95, "subsampling": 0}, "tif": {"compression": "tiff_lzw"}}[fmt]
-                im.save(p, dpi=(use, use), **opt)
-                out.append((p, im.width, im.height))
-                del im
-                progress(k + 1, len(a["pages"]))
-                continue
-        pm = page.get_pixmap(matrix=fitz.Matrix(use / 72, use / 72), colorspace=cs, alpha=False,
-                             clip=r if a.get("clip") else None)
+            heavy = time.perf_counter() - t > .12
+        pm = None if heavy else draw(fitz, page, use / 72, gray, r if a.get("clip") else None)
+        if pm is None:
+            im = heavy_image(fitz, a["file"], i, r, use / 72, gray)
+            opt = {"png": {"compress_level": 1}, "jpg": {"quality": 95, "subsampling": 0}, "tif": {"compression": "tiff_lzw"}}[fmt]
+            im.save(p, dpi=(use, use), **opt)
+            out.append((p, im.width, im.height))
+            del im
+            progress(k + 1, len(a["pages"]))
+            continue
         pm.set_dpi(use, use)
         if fmt == "jpg":
             pm.save(p, jpg_quality=95)

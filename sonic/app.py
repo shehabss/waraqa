@@ -2163,6 +2163,7 @@ class Main(QMainWindow):
                  "last page": T("A file needs at least one page.", "لازم يفضل في الملف صفحة واحدة على الأقل."),
                  "password": T("That file has a password. Open it on its own first.", "الملف ده عليه كلمة سر. افتحه لوحده الأول."),
                  "jpg-too-big": T("Too large for JPG. Choose PNG or TIFF.", "المقاس كبير على JPG. اختار PNG أو TIFF."),
+                 "too-big": T("This page is too big for a picture at that density. Choose a smaller number.", "الصفحة دي كبيرة على الكثافة دي. اختار رقم أصغر."),
                  "nothing-here": T("Nothing whole inside that box. Draw it around all of the thing.", "مفيش حاجة كاملة جوه البوكس. ارسمه حوالين العنصر كله."),
                  "crashed": T("That step stopped unexpectedly. Try it again.", "الخطوة دي وقفت فجأة. جرّب تاني."),
                  "busy": T("The file is open in another program.", "الملف مفتوح في برنامج تاني.")}
