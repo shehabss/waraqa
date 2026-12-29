@@ -60,6 +60,7 @@ go("read"); wait(.2); check("read", w.isFullScreen() and not w.topw.isVisible())
 go("find"); check("find", w.find.isVisible()); w.find.close_()
 Z.Settings.exec = lambda self: tried.setdefault("dlg", []).append(self.page()) or 0
 for k, pg in (("settings", 0), ("keys", 2), ("about", 3)): go(k); check(k, tried["dlg"][-1] == pg)
+go("tour"); check("tour", w.tour_.isVisible() and w.tour_.first); w.tour_.close()
 go("lang"); wait(.2); check("lang", theme.LANG == "ar") if "theme" in globals() else None; go("lang"); go("layout"); check("layout", w.ribbon is None); go("layout"); check("layout back", w.ribbon is not None)
 # things that write files: the original sits in a hidden WhatsApp folder, so nothing may land there
 D.ImageDialog.exec = lambda self: 1; p = saved("images", "_1.jpg"); wait(.3); shot("all_export"); check("opens on this page only", D.ImageDialog(w, w.tab(), [], {}).pages.value() == [0])

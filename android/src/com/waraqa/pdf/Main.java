@@ -21,7 +21,7 @@ import java.util.*;
 import org.json.*;
 
 public class Main extends Activity implements Pv.Host {
-    static final String VERSION = "1.3";
+    static final String VERSION = "1.4";
     static boolean ar;
     static String T(String en, String a) { return ar ? a : en; }
 
@@ -85,7 +85,7 @@ public class Main extends Activity implements Pv.Host {
     // ---- life ---------------------------------------------------------------
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        set = getSharedPreferences("waraqa", 0);
+        set = getSharedPreferences("waraqa", 0); newcomer = set.getBoolean("newcomer", set.getAll().isEmpty()); if (newcomer) set.edit().putBoolean("newcomer", true).apply();   // kept until the tour was shown: the first opening may be for a file
         dp = getResources().getDisplayMetrics().density;
         readPaper = set.getInt("rpaper", 1); paper = set.getInt("paper", 0);
         com.artifex.mupdf.fitz.Context.init();
@@ -94,7 +94,8 @@ public class Main extends Activity implements Pv.Host {
         setContentView(root);
         pv = new Pv(this); pv.host = this; pv.lineSec = set.getInt("rsec", 7); pv.mode = set.getInt("mode", 0); pv.ratio = set.getFloat("ratio", 100); clearAdds();
         build();
-        if (b == null && !handle(getIntent())) recover();
+        boolean came = b == null && handle(getIntent()); if (b == null && !came) recover();
+        if (b == null && !came && !(asking != null && asking.isShowing())) welcome();                  // opened for a file: the next time
         if (b == null) look(false);                      // at every opening; a turned screen is none
     }
     private void language() {
@@ -267,6 +268,7 @@ public class Main extends Activity implements Pv.Host {
         TextView lang = label(ar ? "English" : "العربية", 15, k.accent, true); lang.setPadding(px(18), px(12), px(18), px(12)); lang.setBackground(press(null, 14)); lang.setOnClickListener(x -> { set.edit().putString("lang", ar ? "en" : "ar").apply(); language(); build(); }); v.addView(lang, lp(WRAP, WRAP, 0));
         TextView by = label(T("Developed by Shehab Ismail  ·  ", "تطوير شهاب اسماعيل  ·  ") + VERSION, 12.5f, k.dim, false); by.setGravity(Gravity.CENTER); by.setPadding(px(12), px(6), px(12), px(6)); v.addView(by);
         TextView ck = label(T("Check for a new version", "شوف لو في نسخة جديدة"), 14, k.accent, false); ck.setPadding(px(14), px(8), px(14), px(8)); ck.setBackground(press(null, 14)); ck.setOnClickListener(x -> updates()); v.addView(ck, lp(WRAP, WRAP, 0));
+        TextView tr = label(T("A quick tour", "جولة سريعة"), 14, k.accent, false); tr.setPadding(px(14), px(8), px(14), px(8)); tr.setBackground(press(null, 14)); tr.setOnClickListener(x -> tour(null)); v.addView(tr, lp(WRAP, WRAP, 0));
         TextView en = label(T("PDF engine: MuPDF (AGPL)", "محرك الـ PDF: ‏MuPDF (AGPL)"), 11.5f, k.dim, false); en.setGravity(Gravity.CENTER); v.addView(en);
         k = was;
         return f;
@@ -309,7 +311,7 @@ public class Main extends Activity implements Pv.Host {
             ImageButton im = icon((Integer) o[0], (String) o[1], x -> ((Runnable) o[2]).run()); im.setClickable(false); im.setFocusable(false); im.setBackground(null); im.setTooltipText(null); c.addView(im, lp(px(30), px(28), 0));
             TextView t = label((String) o[1], 12.5f, k.text, true); t.setGravity(Gravity.CENTER); c.addView(t);
             c.setContentDescription((String) o[1]); c.setOnClickListener(x -> ((Runnable) o[2]).run()); bottomBar.addView(c, lp(0, px(58), 1));
-            if ((Integer) o[0] == R.drawable.ic_snip) tools.put(Pv.SNIP, im);
+            if ((Integer) o[0] == R.drawable.ic_snip) tools.put(Pv.SNIP, im); if ((Integer) o[0] == R.drawable.ic_mark) dot(im, "rub");
         }
         v.addView(bottomBar, lp(FULL, px(60), 0));
         return v;
@@ -324,8 +326,8 @@ public class Main extends Activity implements Pv.Host {
             {Pv.UNDER, R.drawable.ic_underline, T("Underline", "خط تحت")}, {Pv.STRIKE, R.drawable.ic_strike, T("Strike", "شطب")}};
         for (Object[] a : o) {
             LinearLayout c = row(true); c.setGravity(Gravity.CENTER); int id = (Integer) a[0];
-            ImageButton im = icon((Integer) a[1], (String) a[2], x -> { if (id == Pv.SIGN && (pv.tool == Pv.SIGN || set.getString("sign", "").isEmpty())) pad(); tool(id); });
-            c.addView(im, lp(px(48), px(40), 0)); TextView t = label((String) a[2], 11, k.dim, false); t.setGravity(Gravity.CENTER); c.addView(t); c.setOnClickListener(x -> im.performClick()); c.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); r.addView(c, lp(px(60), WRAP, 0)); tools.put(id, im);
+            ImageButton im = icon((Integer) a[1], (String) a[2], x -> { if (id == Pv.RUB) used("rub"); if (id == Pv.SIGN && (pv.tool == Pv.SIGN || set.getString("sign", "").isEmpty())) pad(); tool(id); });
+            c.addView(im, lp(px(48), px(40), 0)); TextView t = label((String) a[2], 11, k.dim, false); t.setGravity(Gravity.CENTER); c.addView(t); c.setOnClickListener(x -> im.performClick()); c.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); r.addView(c, lp(px(60), WRAP, 0)); tools.put(id, im); if (id == Pv.RUB) dot(im, "rub");
         }
         LinearLayout q = row(false); q.setPadding(px(8), px(2), px(4), 0); v.addView(q, lp(FULL, px(48), 0));
         colors = row(false); q.addView(colors, lp(0, WRAP, 1)); paintColors();
@@ -949,10 +951,52 @@ public class Main extends Activity implements Pv.Host {
         }).start();
     }
 
+    // ---- the tour, and what is new --------------------------------------------------------------------------
+    private boolean newcomer; private Dialog touring;
+    /** Once: the tour for someone new, what came since for someone who updated. */
+    private void welcome() {
+        String seen = set.getString("seen", Tour.FIRST); boolean first = newcomer; List<String[]> l = new ArrayList<>(); StringBuilder f = new StringBuilder(set.getString("fresh", ""));
+        if (!first) for (int i = Tour.NEWS.length - 1; i >= 0; i--) { String[] n = Tour.NEWS[i]; if (newer(n[0], seen)) { l.add(Arrays.copyOfRange(n, 2, 7)); if (!n[1].isEmpty()) f.append(n[1]).append(' '); } }
+        if (!set.contains("seen") || newer(VERSION, seen)) set.edit().putString("seen", VERSION).putString("fresh", f.toString()).remove("newcomer").apply(); else return;
+        newcomer = false;
+        if (first) tour(null); else if (!l.isEmpty()) { build(); tour(l); }
+    }
+    private void tour(List<String[]> news) {
+        if (touring != null) touring.dismiss();
+        final List<String[]> l = news == null ? Arrays.asList(Tour.ALL) : news; Skin was = k; k = Skin.of(0, night); final Skin in = k; final int[] at = {0};
+        Dialog d = touring = new Dialog(this); d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout v = row(true); v.setBackground(round(k.card, 24)); v.setClipToOutline(true); v.setLayoutDirection(root.getLayoutDirection());
+        Tour pic = new Tour(this, k, ar); v.addView(pic, lp(FULL, WRAP, 0));
+        TextView t = label("", 20, k.text, true), x = label("", 15.5f, k.dim, false); t.setPadding(px(20), px(16), px(20), px(4)); x.setPadding(px(20), 0, px(20), 0); x.setLines(4); v.addView(t); v.addView(x);
+        LinearLayout dots = row(false); dots.setGravity(Gravity.CENTER); v.addView(dots, lp(FULL, px(18), 0));
+        LinearLayout b = row(false); b.setPadding(px(10), px(6), px(14), px(12)); v.addView(b);
+        TextView skip = chip(news == null ? T("Skip", "تخطّي") : T("The whole tour", "الجولة كلها"), k.dim, () -> { d.dismiss(); if (news != null) tour(null); }), back = chip(T("Back", "رجوع"), k.dim, () -> { at[0]--; }), next = chip("", k.on, () -> { at[0]++; });
+        next.setBackground(press(round(k.accent, 14), 14)); b.addView(skip); b.addView(new View(this), lp(0, 1, 1)); b.addView(back); b.addView(next);
+        Runnable show = () -> {
+            if (at[0] >= l.size()) { d.dismiss(); return; }
+            String[] c = l.get(at[0]); pic.play(c[0]); t.setText(T(c[1], c[2])); x.setText(T(c[3], c[4])); back.setVisibility(at[0] > 0 ? View.VISIBLE : View.GONE);
+            next.setText(at[0] < l.size() - 1 ? T("Next", "التالي") : news == null ? T("Start", "يلا نبدأ") : T("Done", "تمام"));
+            dots.removeAllViews(); if (l.size() > 1) for (int i = 0; i < l.size(); i++) { View o = new View(this); o.setBackground(round(i == at[0] ? in.accent : in.line, 4)); LinearLayout.LayoutParams q = lp(px(7), px(7), 0); q.setMargins(px(4), 0, px(4), 0); dots.addView(o, q); }
+        };
+        back.setOnClickListener(o -> { at[0]--; show.run(); }); next.setOnClickListener(o -> { at[0]++; show.run(); }); show.run();
+        ScrollView s = new ScrollView(this); s.setVerticalScrollBarEnabled(false); s.addView(v); d.setContentView(s); show(d, Gravity.CENTER); k = was;
+    }
+    /** The dot on a tool that came with an update. It goes once the tool has been used. */
+    private void dot(View b, String key) {
+        if (!(" " + set.getString("fresh", "")).contains(" " + key + " ")) return;
+        GradientDrawable g = round(0xFFFF5A5F, 5); g.setStroke(px(1.5f), k.bar); LayerDrawable l = new LayerDrawable(new Drawable[]{g}); l.setLayerGravity(0, Gravity.TOP | Gravity.RIGHT); l.setLayerSize(0, px(11), px(11)); b.setForeground(l); dots.add(b);
+    }
+    private final List<View> dots = new ArrayList<>();
+    private void used(String key) {
+        String f = set.getString("fresh", ""), n = (" " + f).replace(" " + key + " ", " ").trim(); if (f.trim().equals(n)) return;
+        set.edit().putString("fresh", n.isEmpty() ? "" : n + " ").apply(); for (View v : dots) v.setForeground(null); dots.clear();
+    }
+
     // ---- a new version ------------------------------------------------------------------------------------
     private static final String NEWS = "https://github.com/shehabss/waraqa/releases/latest/download/update.json", FROM = "https://github.com/shehabss/waraqa/releases/";
-    private static boolean newer(String v) {
-        try { String[] a = v.split("\\."), b = VERSION.split("\\."); for (int i = 0; i < Math.max(a.length, b.length); i++) { int d = (i < a.length ? Integer.parseInt(a[i]) : 0) - (i < b.length ? Integer.parseInt(b[i]) : 0); if (d != 0) return d > 0; } } catch (NumberFormatException e) { /* not a version */ }
+    private static boolean newer(String v) { return newer(v, VERSION); }
+    private static boolean newer(String v, String than) {
+        try { String[] a = v.split("\\."), b = than.split("\\."); for (int i = 0; i < Math.max(a.length, b.length); i++) { int d = (i < a.length ? Integer.parseInt(a[i]) : 0) - (i < b.length ? Integer.parseInt(b[i]) : 0); if (d != 0) return d > 0; } } catch (NumberFormatException e) { /* not a version */ }
         return false;
     }
     private void web(String u) { if (!u.startsWith(FROM)) return; try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); } catch (ActivityNotFoundException e) { bad(T("Nothing opens it", "مفيش برنامج يفتحه"), e); } }
@@ -976,7 +1020,7 @@ public class Main extends Activity implements Pv.Host {
             final Throwable x = t; final String nv = v, nu = u;
             h.post(() -> {
                 if (isDestroyed()) return;
-                if (x == null && newer(nv)) { if (book == null) build(); if (asked || !later(nv) && (asking == null || !asking.isShowing())) ask(T("There is an update: " + nv + ". Get it now?", "فيه نسخة " + nv + " جديدة، تنزّلها دلوقتي؟"), T("It downloads in the browser, then tap it to install. Your settings stay.", "هتنزل من المتصفح، وبعدها دوس عليها تتثبّت. إعداداتك بتفضل زي ما هي."), T("Download", "نزّلها"), () -> web(nu), T("Later", "بعدين"), () -> set.edit().putString("updWait", nv).putLong("updWaitAt", System.currentTimeMillis()).apply()); }
+                if (x == null && newer(nv)) { if (book == null) build(); if (asked || !later(nv) && (asking == null || !asking.isShowing()) && (touring == null || !touring.isShowing())) ask(T("There is an update: " + nv + ". Get it now?", "فيه نسخة " + nv + " جديدة، تنزّلها دلوقتي؟"), T("It downloads in the browser, then tap it to install. Your settings stay.", "هتنزل من المتصفح، وبعدها دوس عليها تتثبّت. إعداداتك بتفضل زي ما هي."), T("Download", "نزّلها"), () -> web(nu), T("Later", "بعدين"), () -> set.edit().putString("updWait", nv).putLong("updWaitAt", System.currentTimeMillis()).apply()); }
                 else if (asked) say(x == null ? T("You have the newest version", "عندك أحدث نسخة") : T("No answer. Is the internet on?", "مفيش رد. النت شغال؟"));
             });
         }).start();

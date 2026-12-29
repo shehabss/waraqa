@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboB
                                QStyledItemDelegate, QTabBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import AUTHOR, NAME, NAME_AR, VERSION, clip, dialogs as D
-from . import shell, theme
+from . import shell, theme, tour
 from .ipc import Engine, Jobs, RenderPool
 from .textutil import fold
 from .theme import T
@@ -686,13 +686,13 @@ class Ribbon(QWidget):
             ("review", "Review", "مراجعة", "hl marker underline strike | rect cloud ellipse arrow line pen | rub | note snip | measure compare"),
             ("pages", "Pages", "صفحات", "pages | insert blank delpage | rotate rotall | extract splitall | stamp"),
             ("export", "Export", "تصدير", "images snip totext | ocr | lastout | flatten"),
-            ("view", "View", "عرض", "scroll single two scroll2 | fitw fitp actual | read paper window | settings keys about | lang")]
+            ("view", "View", "عرض", "scroll single two scroll2 | fitw fitp actual | read paper window | settings keys tour about | lang")]
     SHORT = dict(scroll=("Continuous", "ورا بعض"), single=("One page", "صفحة"), two=("Two pages", "صفحتين"), scroll2=("Two, scrolling", "صفحتين ورا بعض"),
                  read=("Read", "قراءة"), paper=("Page colour", "لون الصفحة"), window=("Own window", "شباك لوحده"), move=("Move", "نقل عنصر"), compress=("Shrink", "تصغير"), protect=("Password", "كلمة سر"), unprotect=("Unlock", "شيل كلمة السر"), image=("Picture", "صورة"),
                  marker=("Marker", "قلم هايلايت"), rub=("Eraser", "استيكة"), cloud=("Cloud", "سحابة"), underline=("Underline", "خط تحت"), strike=("Strike", "شطب"), snip=("Snip", "قص صورة"), measure=("Measure", "قياس"),
                  compare=("Compare", "مقارنة"), pages=("Panel", "اللوحة"), rotate=("Rotate", "لف"), rotall=("Rotate all", "لف الكل"), insert=("From file", "من ملف"),
                  blank=("Blank", "فاضية"), delpage=("Delete", "مسح"), extract=("Extract", "استخراج"), splitall=("Split", "تقسيم"), stamp=("Numbers", "ترقيم"),
-                 images=("As picture", "كصورة"), totext=("As text", "كنص"), ocr=("Read scanned file", "اقرا كلام السكان"), lastout=("Last saved file", "آخر ملف اتحفظ"), flatten=("Flatten comments", "تثبيت التعليقات"), about=("About", "عن البرنامج"),
+                 images=("As picture", "كصورة"), totext=("As text", "كنص"), ocr=("Read scanned file", "اقرا كلام السكان"), lastout=("Last saved file", "آخر ملف اتحفظ"), flatten=("Flatten comments", "تثبيت التعليقات"), tour=("Tour", "جولة"), about=("About", "عن البرنامج"),
                  merge=("Merge", "دمج"), crop=("Crop", "قص الحواف"))
 
     def __init__(self, main):
@@ -719,6 +719,8 @@ class Ribbon(QWidget):
             b.setFocusPolicy(Qt.TabFocus)
             b.clicked.connect(lambda *_, key=key: self.open_(key))
             self.cat[key] = b
+            if set(main.fresh) & set(next(t[3] for t in self.TABS if t[0] == key).split()):
+                b.new = tour.New(b)
             h.addWidget(b)
         h.addWidget(self.line())
         self.row = QWidget()
@@ -765,6 +767,8 @@ class Ribbon(QWidget):
             b = self.tool(k)
             b.setText(T(*self.SHORT.get(k, (a.en, a.ar))))
             self.b[k] = b
+            if k in self.main.fresh:
+                b.new = tour.New(b)
             self.rh.addWidget(b)
         self.rh.addStretch(1)
         self.sync()
@@ -797,7 +801,7 @@ class Ribbon(QWidget):
         for b in show:
             b.ensurePolished()                         # before this the button measures itself in the wrong font
             b.setVisible(True)
-        for quiet in ((), ("settings", "keys", "about", "lang", "actual"), self.b):      # the least needed names go first
+        for quiet in ((), ("settings", "keys", "tour", "about", "lang", "actual"), self.b):      # the least needed names go first
             for k, b in self.b.items():
                 b.setToolButtonStyle(Qt.ToolButtonIconOnly if k in quiet else Qt.ToolButtonTextBesideIcon)
             self.rh.invalidate()
@@ -1332,6 +1336,9 @@ class Palette(QFrame):
             sc = a.shortcut().toString()
             if sc:
                 it.setText(f"{a.text()}   ·   {sc}")
+            if next((k for k, x in self.main.actions_.items() if x is a), "") in self.main.fresh:
+                it.setText(it.text() + "   ·   " + T("New", "جديد"))
+                it.setForeground(QColor(theme.C["accent"]))
         for i in range(self.l.count()):
             if self.l.item(i).data(Qt.UserRole):
                 self.l.setCurrentRow(i)
@@ -1610,7 +1617,20 @@ class Main(QMainWindow):
             pass
 
     # ---- actions ---------------------------------------------------------
+    def used(self, k):
+        """A tool that came with an update was tried: its dot goes, in every window."""
+        if k not in self.fresh:
+            return
+        self.settings.setValue("fresh", " ".join(x for x in self.fresh if x != k))
+        for m in self.hub.windows:
+            m.fresh = [x for x in m.fresh if x != k]
+            for b in [m.dockb.get(k)] + ([m.ribbon.b.get(k), *m.ribbon.cat.values()] if m.ribbon else []):
+                if b is not None and getattr(b, "new", None):
+                    b.new.hide()
+                    b.setToolTip(b.toolTip().replace(T("New: ", "جديد: "), ""))
+
     def build_actions(self):
+        self.fresh = tour.fresh(self.settings)
         self.actions_, self.order = {}, []
         g_rev, g_edit, g_pages, g_file, g_conv, g_view = (T("Review", "مراجعة"), T("Edit", "تعديل"), T("Pages", "الصفحات"), T("File", "الملف"),
                                                           T("Export and protect", "تصدير وحماية"), T("View", "العرض"))
@@ -1680,6 +1700,7 @@ class Main(QMainWindow):
             ("keys", "info", g_view, "Shortcuts", "الاختصارات", "F1", lambda: self.open_settings(2), "help keyboard مساعدة"),
             ("layout", "swap", g_view, "Tools on top / floating", "الأدوات فوق بتابات / شريط عايم", "F10", self.toggle_layout, "ribbon menu bar منيو شريط بار تابات"),
             ("lang", "globe", g_view, "العربية", "English", "", self.toggle_lang, "language لغة"),
+            ("tour", "play", g_view, "A quick tour of the program", "جولة سريعة في البرنامج", "", lambda: tour.show(self), "help new what intro شرح تعليم مساعدة جديد"),
             ("about", "info", g_view, f"About {NAME}", f"عن {NAME_AR}", "", lambda: self.open_settings(3), "version help مساعدة نسخة اصدار"),
         ]
         for key, ic, grp, en, ar, sc, fn, words in spec:
@@ -1687,7 +1708,7 @@ class Main(QMainWindow):
             a.icon_name, a.group, a.en, a.ar, a.words, a.hidden_ = ic, grp, en, ar, words, False
             if sc:
                 a.setShortcut(QKeySequence(sc))
-            a.triggered.connect(lambda *_, fn=fn: fn())
+            a.triggered.connect(lambda *_, fn=fn, key=key: (self.used(key), fn()))
             self.addAction(a)
             self.actions_[key] = a
             self.order.append(a)
@@ -1766,6 +1787,8 @@ class Main(QMainWindow):
         for k in ("select", "hand", "edit", "move", "text", "hl", "rect", "rub", "snip"):
             b = btn(A[k].icon_name, f"{A[k].text()} ({A[k].shortcut().toString()})", A[k].trigger, True, 20)
             self.dockb[k] = b
+            if k in self.fresh:
+                b.new = tour.New(b)
             dh.addWidget(b)
         dh.addWidget(btn("more", T("All tools (Ctrl+K)", "كل الأدوات ‏(Ctrl+K)"), lambda: self.palette.popup(), size=20))
         self.readw = QFrame(self.stage, objectName="zoom")               # reading mode: colours, scrolling by itself, one bright line
@@ -1974,7 +1997,31 @@ class Main(QMainWindow):
         self.hub.update = setup, json.dumps({"from": VERSION, "notes": self.hub.new["notes"], "files": [t.path for t in docs if not t.save_as and os.path.exists(t.path)]})
         self.hub.last.close()
 
-    def came_back(self):
+    def welcome(self, what, left=40):
+        """The tour or the news, once the window (and the file it was started with) is on screen and nobody is being asked anything."""
+        t = self.tab()
+        if left and (QApplication.activeModalWidget() or self.reading or t and not t.ready):
+            return QTimer.singleShot(500, lambda: self.gone or self.welcome(what, left - 1))
+        if not self.gone:
+            tour.told(self.settings, what)
+            tour.show(self, what)
+            if what != "tour":
+                self.fresh = tour.fresh(self.settings)
+                self.mark_new()
+
+    def mark_new(self):
+        for k in self.fresh:
+            b = self.dockb.get(k)
+            if b and not getattr(b, "new", None):
+                b.new = tour.New(b)
+        if self.ribbon:
+            key, self.ribbon.cur = self.ribbon.cur, None
+            self.ribbon.open_(key)
+            for c, _, _, items in self.ribbon.TABS:
+                if set(self.fresh) & set(items.split()) and not getattr(self.ribbon.cat[c], "new", None):
+                    self.ribbon.cat[c].new = tour.New(self.ribbon.cat[c])
+
+    def came_back(self, quiet=False):
         """First start after an update: the same files, and one line about what is new."""
         old = self.settings.value("reopen", "")
         if not old:
@@ -1988,7 +2035,7 @@ class Main(QMainWindow):
             return
         self.open_files(files)
         if before != VERSION:
-            self.card.show_(T(f"Updated to version {VERSION}", f"ورقة اتحدّثت لنسخة {VERSION}"), notes or T("Your files and settings are as they were.", "ملفاتك وإعداداتك زي ما هي."), None, (), 20)
+            quiet or self.card.show_(T(f"Updated to version {VERSION}", f"ورقة اتحدّثت لنسخة {VERSION}"), notes or T("Your files and settings are as they were.", "ملفاتك وإعداداتك زي ما هي."), None, (), 20)
             QTimer.singleShot(15000, lambda: shutil.rmtree(os.path.join(data_dir(), "update"), ignore_errors=True))      # the installer may still be closing
         elif self.can_update():
             self.toast(T("The update was not installed. This is still the version you had.", "التحديث ما اتسطبش. دي لسه النسخة اللي كانت عندك."))
@@ -2374,7 +2421,7 @@ class Main(QMainWindow):
             return
         on = bool(t and t.ready)
         for k, a in self.actions_.items():
-            if k not in ("open", "merge", "lang", "settings", "keys", "about", "layout", "lastout"):
+            if k not in ("open", "merge", "lang", "settings", "keys", "about", "tour", "layout", "lastout"):
                 a.setEnabled(on)
         self.actions_["undo"].setEnabled(on and t.can_undo is not None)
         self.actions_["redo"].setEnabled(on and t.can_redo is not None)
@@ -3008,6 +3055,7 @@ class Main(QMainWindow):
             self.retire()
             if self.hub.update:                          # closing for an update: the other windows too, one after the other
                 QTimer.singleShot(0, self.hub.last.close)
+        tour.close(self)                                 # left open it would keep the whole program running
         e.accept()
 
     def shutdown(self):
@@ -3111,6 +3159,9 @@ def make_app():
 def run(ctx, warm, files, t0, do=None):
     os.makedirs(TEMP, exist_ok=True)
     app, s = make_app()
+    what = None if os.environ.get("SONIC_BENCH") else tour.due(s)
+    if do:                                               # came for one quick job: the next start shows it
+        what = None
     w = Main(ctx, warm, s)
     w.t0, hub = t0, w.hub
     b = Bridge()
@@ -3123,7 +3174,9 @@ def run(ctx, warm, files, t0, do=None):
     threading.Thread(target=listen, args=(b,), daemon=True).start()
     w.show()
     w.open_files(files)
-    w.came_back()
+    w.came_back(bool(what))
+    if what:
+        QTimer.singleShot(900, lambda: w.gone or w.welcome(what))
     if do:
         QTimer.singleShot(0, lambda: shell.do(w, do["do"], do["files"]))
     day = QTimer()

@@ -26,6 +26,7 @@ Android 10 or newer. Open the file on the phone and allow the install when it as
 - Exports pages as pictures at 300, 600 or 1200 DPI
 - Reorders pages and drags them from one file to another
 - Reading mode with warm, grey and night colours
+- A short animated tour the first time you open it, and a look at what is new after each update
 
 ### Updates
 
@@ -69,6 +70,7 @@ powershell -ExecutionPolicy Bypass -File build_tools\build.ps1
 - تصدير الصفحات صور 300 أو 600 أو 1200 DPI
 - ترتيب الصفحات وسحبها من ملف لملف
 - وضع قراءة بألوان مريحة للعين وليلي
+- جولة سريعة برسومات متحركة أول مرة تفتحه، و"إيه الجديد" بعد كل تحديث
 
 ### التحديثات
 

@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from . import AUTHOR, NAME, NAME_AR, RELEASED, VERSION, shell, theme
+from . import AUTHOR, NAME, NAME_AR, RELEASED, VERSION, shell, theme, tour
 from .theme import T, px
 
 
@@ -221,6 +221,15 @@ class Settings(QDialog):
             self.said.setAlignment(Qt.AlignCenter)
             self.said.setMinimumWidth(px(420))
             v.addWidget(self.said, 0, Qt.AlignHCenter)
+        r = QHBoxLayout()
+        r.addStretch()
+        for name, what in ((T("A quick tour", "جولة سريعة"), "tour"), (T("What is new", "إيه الجديد"), tour.NEWS[::-1])):
+            b = QPushButton(name)
+            b.setAutoDefault(False)
+            b.clicked.connect(lambda *_, what=what: (self.accept(), tour.show(self.main, what)))
+            r.addWidget(b)
+        r.addStretch()
+        v.addLayout(r)
         v.addStretch(2)
         q = QLabel(T("PDF engine: PyMuPDF (AGPL). Interface: Qt.", "محرك الـ PDF: ‏PyMuPDF (AGPL). الواجهة: Qt."))
         q.setProperty("dim", "1")
