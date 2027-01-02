@@ -32,3 +32,24 @@ d=fitz.open(f"{D}/s0.pdf"); d[0].set_cropbox(fitz.Rect(40,50,560,800)); d=fitz.o
 if len(sys.argv)>2:
     d=fitz.open(sys.argv[2]); p=d[0]; t=time.perf_counter(); f=O.find(fitz,d,p); print("cad find",round(time.perf_counter()-t,2),"s",len(f)); t=time.perf_counter(); print(O.move(fitz,d,0,(400,400,700,600),(1200,900,1500,1100)),"cad move",round(time.perf_counter()-t,2),"s")
 print("FAILS",fails)
+
+# the same thing moved and stretched again and again: nothing may pile up in the file
+import random, pymupdf
+for kind in ("image", "area"):
+    d = pymupdf.open()
+    p = d.new_page(width=600, height=800)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 30, 20), False)
+    for n, r in enumerate(((60, 100, 260, 233), (300, 300, 450, 400))):
+        pix.clear_with(90 + 80 * n)
+        p.insert_image(pymupdf.Rect(r), pixmap=pix)
+    rnd, b, size, t0 = random.Random(4), pymupdf.Rect(300, 300, 450, 400), [], time.perf_counter()
+    for i in range(24):
+        x, y = 60 + rnd.random() * 200, 280 + rnd.random() * 200
+        n = (pymupdf.Rect(x, y, x + b.width, y + b.height), pymupdf.Rect(b.x0, b.y0, b.x0 + 60 + rnd.random() * 260, b.y1), pymupdf.Rect(b.x0, b.y0, b.x1, b.y0 + 50 + rnd.random() * 230))[i % 3]
+        assert O.move(pymupdf, d, 0, b, n, kind)
+        b = n
+        got = [pymupdf.Rect(k["bbox"]) for k in d[0].get_image_info()]
+        assert len(got) == 2 and max(abs(v - w) for v, w in zip(got[-1], n)) < .1, (kind, i, got, n)
+        size.append(len(d.tobytes(garbage=3, deflate=True)))
+    assert size[-1] < size[2] + 2500 and time.perf_counter() - t0 < 6, (kind, size)
+    print("moved 24 times", kind, size[0], "->", size[-1])

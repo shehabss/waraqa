@@ -18,6 +18,7 @@ Android 10 or newer. Open the file on the phone and allow the install when it as
 
 - Opens and prints PDF files quickly, including dense CAD drawings, and zooms up to 20000%
 - Edits text, and moves or erases pictures, tables and other parts of a page
+- Shows a line when a picture is in line with the others; stretches it whole, or only its width or height
 - Reads the words in scanned files (OCR), in English and Arabic, on your own computer, so you can search and copy them
 - Highlights along the words, or by hand like a real highlighter
 - An eraser that rubs out just the bit you pass over of what you drew

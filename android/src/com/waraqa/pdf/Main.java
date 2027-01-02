@@ -21,7 +21,7 @@ import java.util.*;
 import org.json.*;
 
 public class Main extends Activity implements Pv.Host {
-    static final String VERSION = "1.4";
+    static final String VERSION = "1.5";
     static boolean ar;
     static String T(String en, String a) { return ar ? a : en; }
 
@@ -444,7 +444,7 @@ public class Main extends Activity implements Pv.Host {
                     Book.Sheet s = b.sheets[page]; float wide = s.w * .45f, high = wide * z[1] / z[0]; if (high > s.h * .5f) { wide *= s.h * .5f / high; high = s.h * .5f; }
                     PointF c = pv.middle(page); float x = Math.max(s.x0, Math.min(c.x - wide / 2, s.x0 + s.w - wide)), y = Math.max(s.y0, Math.min(c.y - high / 2, s.y0 + s.h - high)); RectF q = new RectF(x, y, x + wide, y + high);
                     String st = String.format(Locale.US, "q %.3f 0 0 %.3f 0 0 cm /I Do Q", wide, high);
-                    b.stamp(page, q, st.getBytes(), wide, high, "", a, () -> { tool(Pv.NONE); pv.find(page, new PointF(q.centerX(), q.centerY())); say(T("Drag it to move it, pull the corner to resize it", "اسحبها تحرّكها، وشد الركن يكبّرها ويصغّرها")); });
+                    b.stamp(page, q, st.getBytes(), wide, high, "", a, () -> { tool(Pv.NONE); pv.find(page, new PointF(q.centerX(), q.centerY())); say(T("Drag it to move it, pull the corner or a side to resize it", "اسحبها تحرّكها، وشد الركن أو الجنب يكبّرها ويصغّرها")); });
                 });
             } catch (Throwable e) { h.post(() -> { w.dismiss(); bad(T("This picture could not be read", "الصورة دي ما اتقرتش"), e); }); }
         }).start();

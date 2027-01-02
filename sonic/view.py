@@ -252,7 +252,7 @@ class View(QAbstractScrollArea):
         self.drag = None
         self.sel_text = None         # (uid, a, b)
         self.sel_annot = None        # (uid, xref)
-        self.hover = None
+        self.hover = self.hot = None
         self.hits, self.hit_i = [], -1
         self.editor = None
         self.typed = []
@@ -801,12 +801,15 @@ class View(QAbstractScrollArea):
                         c.ov_clip = clip
                     self._ask_annots()
                     return self.viewport().update()
+                had = self.annot_item()
                 c.items = res["items"]
                 c.ov_key, c.ov_clip = (res["ov"], round(s, 5)), clip
                 if self.preview and self.preview[0] == res["uid"]:
                     self.preview = None
                 if self.sel_annot and self.sel_annot[0] == res["uid"] and not self.annot_item():
                     self.select_annot(None)
+                elif not had and self.annot_item():          # pasted just now: its small bar can come
+                    self.selected.emit(self.annot_item())
                 self.viewport().update()
             self.engine.call("annots", self.did, {"uid": p.uid, "scale": s, "clip": clip.getCoords(), "only": only}, cb)
             if self.is_form and c.widgets is None:
@@ -918,13 +921,14 @@ class View(QAbstractScrollArea):
                 continue
             if self.editor and self.editor.xref == it["xref"]:
                 continue
-            r = QRectF(q.x() + it["x"] * z, q.y() + it["y"] * z, it["w"] / it["s"] * z, it["h"] / it["s"] * z)
+            sx, sy = it.get("k", (1, 1))                 # resized just now: the old picture, stretched, until the new one is here
+            r = QRectF(q.x() + it["x"] * z, q.y() + it["y"] * z, it["w"] / it["s"] * z * sx, it["h"] / it["s"] * z * sy)
             if drag and drag["xref"] == it["xref"] and drag["uid"] == pg.uid:
                 o, n = it["rect"], drag["rect"]
                 kx = (n[2] - n[0]) / max(.1, o[2] - o[0])
                 ky = (n[3] - n[1]) / max(.1, o[3] - o[1])
                 r = QRectF(q.x() + (n[0] + (it["x"] - o[0]) * kx) * z, q.y() + (n[1] + (it["y"] - o[1]) * ky) * z,
-                           it["w"] / it["s"] * z * kx, it["h"] / it["s"] * z * ky)
+                           it["w"] / it["s"] * z * kx * sx, it["h"] / it["s"] * z * ky * sy)
             ink = lambda o: o["img"] if not self.dark else o.get("night") or o.setdefault("night", flip(o["img"]))
             a = it.get("part") if not (drag and drag["xref"] == it["xref"]) else None
             if a:
@@ -981,11 +985,7 @@ class View(QAbstractScrollArea):
                 p.setPen(QPen(acc, 1.5))
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(r)
-                p.setBrush(Qt.white)
-                p.setRenderHint(QPainter.Antialiasing)
-                for h in self.handles(r):
-                    p.drawEllipse(h, 4.5, 4.5)
-                p.setRenderHint(QPainter.Antialiasing, False)
+                self._paint_handles(p, r, True)
         if self.hits:
             for n, (uid, rects) in enumerate(self.hits):
                 if uid == pg.uid:
@@ -1011,12 +1011,9 @@ class View(QAbstractScrollArea):
                 p.setPen(QPen(acc, 1.3, Qt.DashLine))
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(r & QRectF(self.viewport().rect()).adjusted(-60, -60, 60, 60))       # no dashes for miles outside the window
-                p.setPen(QPen(acc, 1.4))
-                p.setBrush(Qt.white)
-                p.setRenderHint(QPainter.Antialiasing)
-                for h in self.handles(r):
-                    p.drawEllipse(h, 4.5, 4.5)
-                p.setRenderHint(QPainter.Antialiasing, False)
+                self._paint_handles(p, r, self.sides(it))
+        if self.drag and self.drag.get("guides") and self.drag["uid"] == pg.uid:
+            self._paint_guides(p, i, self.drag)
         if self.preview and self.preview[0] == pg.uid:
             self._shape(p, i, *self.preview[1:])
 
@@ -1219,9 +1216,154 @@ class View(QAbstractScrollArea):
                 return it
         return None
 
+    # ---- corners and sides ----------------------------------------------
+    # 0-3 the corners, clockwise from the top left; 4-7 the sides: top, right, bottom, left. Which edge of the box each one moves:
+    EDGES = [(0, 1), (2, 1), (2, 3), (0, 3), (None, 1), (2, None), (None, 3), (0, None)]
+    ARROWS = [Qt.SizeFDiagCursor, Qt.SizeBDiagCursor] * 2 + [Qt.SizeVerCursor, Qt.SizeHorCursor] * 2
+
     @staticmethod
-    def handles(r):
-        return [r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()]
+    def sides(it):
+        """Written text only grows whole, and a line or a mark on words has no sides to pull."""
+        return not it or not (it["type"] in (0, 3, 8, 9, 10, 11) or it["subject"].startswith("SonicText"))
+
+    @staticmethod
+    def grip(r, pos, sides=True):
+        """Which corner or side of the box r the mouse is on, or None. Sides count along their whole length. They reach further out
+        than in, so that a small thing can still be picked up and moved."""
+        x, y, w, h, out = pos.x() - r.x(), pos.y() - r.y(), r.width(), r.height(), 11
+        if not (-out <= x <= w + out and -out <= y <= h + out):
+            return None
+        cx, cy = min(14, w / 4), min(14, h / 4)
+        a = 0 if x <= cx else 1 if x >= w - cx else None
+        b = 0 if y <= cy else 1 if y >= h - cy else None
+        if a is not None and b is not None:
+            return ((0, 3), (1, 2))[a][b]
+        if sides:
+            ix, iy = min(6, w / 8), min(6, h / 8)
+            return 7 if x <= ix else 5 if x >= w - ix else 4 if y <= iy else 6 if y >= h - iy else None
+        return None
+
+    def gripped(self, pos):
+        """(page, the chosen comment or None when it is a thing on the page, handle) under the mouse."""
+        so, it = self.sel_obj, self.annot_item()
+        uid = so["uid"] if so else self.sel_annot[0] if it else None
+        i = self.index(uid) if uid and self.tool in ("select", "move") else None
+        if i is None:
+            return None
+        h = self.grip(self.to_view(i, (so or it)["rect"]).adjusted(-3, -3, 3, 3), pos, self.sides(None if so else it))
+        return None if h is None else (i, None if so else it, h)
+
+    def _paint_handles(self, p, r, sides):
+        acc, hot = QColor(theme.C["accent"]), self.drag["handle"] if self.drag and "handle" in self.drag else self.hot
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(acc, 1.5))
+        m, spots = r.center(), []
+        if sides:                                        # short bars in the middle of the sides, where there is room for them
+            if r.width() > 44:
+                spots += [(4, QPointF(m.x(), r.top()), 8, 3), (6, QPointF(m.x(), r.bottom()), 8, 3)]
+            if r.height() > 44:
+                spots += [(5, QPointF(r.right(), m.y()), 3, 8), (7, QPointF(r.left(), m.y()), 3, 8)]
+        for n, c, a, b in spots + [(n, c, 5, 5) for n, c in enumerate((r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()))]:
+            k = 1.3 if n == hot else 1
+            p.setBrush(acc if n == hot else Qt.white)
+            p.drawRoundedRect(QRectF(c.x() - a * k, c.y() - b * k, 2 * a * k, 2 * b * k), min(a, b) * k, min(a, b) * k)
+        p.setRenderHint(QPainter.Antialiasing, False)
+
+    # ---- in line with the rest of the page --------------------------------
+    def _others(self, d):
+        """What a dragged thing can line up with: [(rect, is it the page)]. Only what is on screen, and nothing from a dense drawing."""
+        i, uid = d["i"], d["uid"]
+        pg, c, seen = self.pages[i], self.cache[uid], QRectF(self.viewport().rect())
+        out = []
+        have = self.objs.get(uid)
+        for r in [it["rect"] for it in c.items if it["xref"] != d.get("xref") and it["type"] not in (0, 8, 9, 10, 11)] + \
+                 [r for _, r in (have[1] if have and have[0] == (pg.src, pg.idx) else ())]:
+            o, v = d["orig"], self.to_view(i, r)
+            inside = r[0] >= o[0] - 1 and r[1] >= o[1] - 1 and r[2] <= o[2] + 1 and r[3] <= o[3] + 1       # itself, or a part of it
+            if v.intersects(seen) and max(v.width(), v.height()) > 10 and not (d.get("obj") and inside):
+                out.append((r, False))
+        return out[:300] + [((0, 0, pg.w, pg.h), True)]
+
+    def _line_up(self, d, r, moving, snap=True):
+        """r, nudged so that it is in line with something near. moving: the edges that may move, for x and for y, and whether the
+        middle counts too. Notes the lines to show in d["guides"]."""
+        known = self.objs.get(d["uid"])
+        if "near" not in d or d["known"] is not known:    # the things on the page may come in while the hand is already moving
+            d["near"], d["known"] = self._others(d), known
+        r, tol, d["guides"] = list(r), 6 / self.zoom, []
+        for ax in (0, 1):
+            e = moving[ax]
+            if not e:
+                continue
+            mid = len(e) == 2
+
+            def marks():
+                return [(r[k], False) for k in e] + ([((r[e[0]] + r[e[1]]) / 2, True)] if mid else [])
+            lines = [(v, m, q) for q, page in d["near"] for v, m in ((q[ax], False), (q[ax + 2], False), ((q[ax] + q[ax + 2]) / 2, True))]
+            gaps = [v - a for a, m in marks() for v, n, _ in lines if m == n and abs(v - a) <= tol]
+            if snap and gaps:
+                g = min(gaps, key=abs)
+                for k in e:
+                    r[k] += g
+            self._guides(d, r, ax, marks(), lines)
+        return r
+
+    @staticmethod
+    def _guides(d, r, ax, marks, lines):
+        for a, m in marks:
+            hit = [q for v, n, q in lines if n == m and abs(v - a) < .06]
+            if hit:
+                d["guides"].append((ax, a, min([r[1 - ax]] + [q[1 - ax] for q in hit]), max([r[3 - ax]] + [q[3 - ax] for q in hit]), m))
+
+    def _paint_guides(self, p, i, d):
+        z, q, v = self.zoom, self.page_rect(i), QRectF(self.viewport().rect())
+        for ax, at, a, b, mid in d.get("guides", ()):
+            p.setPen(QPen(QColor("#FF2D87"), 1.6, Qt.DashLine if mid else Qt.SolidLine))
+            if ax == 0:
+                x = q.x() + at * z
+                p.drawLine(QPointF(x, max(v.top() - 9, q.y() + a * z - 8)), QPointF(x, min(v.bottom() + 9, q.y() + b * z + 8)))
+            else:
+                y = q.y() + at * z
+                p.drawLine(QPointF(max(v.left() - 9, q.x() + a * z - 8), y), QPointF(min(v.right() + 9, q.x() + b * z + 8), y))
+
+    def _dragged(self, d, dx, dy, mods):
+        """The box of a thing being moved or resized, with the mouse dx, dy away from where it took hold. Ctrl: no lining up."""
+        o, snap = d["orig"], not mods & Qt.ControlModifier
+        if d["handle"] is None:
+            return self._line_up(d, (o[0] + dx, o[1] + dy, o[2] + dx, o[3] + dy), ((0, 2), (1, 3)), snap)
+        xi, yi = self.EDGES[d["handle"]]
+        w, h = max(.1, o[2] - o[0]), max(.1, o[3] - o[1])
+        r = list(o)
+        if xi is not None and yi is not None and (d["whole"] is None or d["whole"] != bool(mods & Qt.ShiftModifier)):
+            sx, sy = (1 if xi == 2 else -1), (1 if yi == 3 else -1)
+            k = ((w + sx * dx) * w + (h + sy * dy) * h) / (w * w + h * h)
+
+            def at(k):
+                k = max(k, min(1, 3 / max(w, h)))
+                q = list(o)
+                q[xi], q[yi] = o[2 - xi] + sx * w * k, o[4 - yi] + sy * h * k
+                return q
+            r = at(k)
+            n = self._line_up(d, r, ((xi,), (yi,)), snap)      # the nearer of the two decides the size, so the shape stays
+            gx, gy = n[xi] - r[xi], n[yi] - r[yi]
+            if gx or gy:
+                r = at(k + (sx * gx / w if gx and (not gy or abs(gx) <= abs(gy)) else sy * gy / h))
+                self._line_up(d, r, ((xi,), (yi,)), False)
+            return r
+        least = (min(3, w), min(3, h))
+        for e, by in ((xi, dx), (yi, dy)):
+            if e is not None:
+                r[e] += by
+
+        def whole():                                     # never past the opposite side
+            for e in (xi, yi):
+                if e is not None:
+                    a = e % 2
+                    r[e] = max(r[e], r[a] + least[a]) if e > 1 else min(r[e], r[a + 2] - least[a])
+        whole()
+        r = self._line_up(d, r, ((xi,) if xi is not None else (), (yi,) if yi is not None else ()), snap)
+        whole()
+        return r
 
     def delete_selected(self):
         if self.sel_obj:
@@ -1270,18 +1412,32 @@ class View(QAbstractScrollArea):
                     best = (a, kind, r)
         return best and {"uid": self.pages[i].uid, "kind": "image" if best[1] == "image" else "area", "rect": tuple(best[2])}
 
-    def _press_move(self, i, pt, pos):
+    def _take(self, i, it, pt, handle):
+        """Takes hold of a comment, a picture or a text that was put on the page."""
+        uid = self.pages[i].uid
+        if not self.cache[uid].heavy:
+            self._objects(i)                             # what is on the page itself, to line up with
+        # whole: a corner keeps the shape (None: always), and Shift does the opposite
+        whole = None if it["subject"].startswith("SonicText") else it["subject"] == "SonicImage"
+        self.drag = {"annot": True, "uid": uid, "xref": it["xref"], "i": i, "start": pt, "handle": handle,
+                     "rect": it["rect"], "orig": it["rect"], "moved": False, "whole": whole}
+
+    def _press_grip(self, i, it, h, pos):
+        x, y = self.page_rect(i).topLeft().toTuple()
+        pt = ((pos.x() - x) / self.zoom, (pos.y() - y) / self.zoom)
+        self.sel_text = None
+        if it:
+            self._take(i, it, pt, h)
+        else:
+            self._press_move(i, pt, pos, h)
+        self.viewport().setCursor(self.ARROWS[h])
+        self.viewport().update()
+
+    def _press_move(self, i, pt, pos, handle=None):
         uid = self.pages[i].uid
         so = self.sel_obj
-        d = {"obj": True, "i": i, "uid": uid, "start": pt, "pos": pos, "handle": None, "moved": False}
-        if so and so["uid"] == uid:
-            r = self.to_view(i, so["rect"]).adjusted(-3, -3, 3, 3)
-            for n, h in enumerate(self.handles(r)):
-                if (h - pos).manhattanLength() < 12:
-                    d["handle"] = n
-            if d["handle"] is None and not r.contains(pos):
-                so = None
-        else:
+        d = {"obj": True, "i": i, "uid": uid, "start": pt, "pos": pos, "handle": handle, "moved": False, "whole": True}
+        if not so or so["uid"] != uid or handle is None and not self.to_view(i, so["rect"]).adjusted(-3, -3, 3, 3).contains(pos):
             so = None
         if so is None:
             so = self.object_at(i, pt)
@@ -1365,6 +1521,10 @@ class View(QAbstractScrollArea):
             return
         i, pt = self.at(pos)
         t = self.tool
+        g = self.gripped(pos)
+        if g:                                            # first of all, also where the corner hangs over the edge of the page
+            self._press_grip(*g, pos)
+            return
         if i is None:
             self.sel_text = None
             self.select_annot(None)
@@ -1378,21 +1538,11 @@ class View(QAbstractScrollArea):
         if t == "move":
             self.pick(None)
         if t in ("select", "move"):
-            it = self.annot_item()
-            if it and self.sel_annot[0] == uid:
-                r = self.to_view(i, it["rect"]).adjusted(-3, -3, 3, 3)
-                for n, h in enumerate(self.handles(r)):
-                    if (h - pos).manhattanLength() < 12:
-                        self.drag = {"annot": True, "uid": uid, "xref": it["xref"], "i": i, "start": pt, "handle": n,
-                                     "rect": it["rect"], "orig": it["rect"], "moved": False,
-                                     "keep": it["subject"].startswith("Sonic")}
-                        return
             it = self.hit_annot(i, pt)
             if it:
                 self.sel_text = None
                 self.select_annot((uid, it["xref"]))
-                self.drag = {"annot": True, "uid": uid, "xref": it["xref"], "i": i, "start": pt, "handle": None,
-                             "rect": it["rect"], "orig": it["rect"], "moved": False}
+                self._take(i, it, pt, None)
                 return
             self.select_annot(None)
             if t == "move":
@@ -1459,6 +1609,15 @@ class View(QAbstractScrollArea):
         if d is None:
             if self.space:
                 return
+            g = self.gripped(pos)
+            if (g and g[2]) != self.hot:
+                self.hot = g and g[2]
+                self.viewport().update()
+            if g:
+                self.hover = None
+                self.viewport().setToolTip("")
+                self.viewport().setCursor(self.ARROWS[g[2]])
+                return
             i, pt = self.at(pos)
             if i is None:
                 if self.hover:
@@ -1502,29 +1661,16 @@ class View(QAbstractScrollArea):
             self.verticalScrollBar().setValue(int(d["v"] - (pos.y() - d["pan"].y())))
             return
         i, pt = self.at(pos, d["i"])
+        if d.get("handle") is not None:                  # a side may be pulled past the edge of the paper
+            q = self.page_rect(d["i"])
+            pt = ((pos.x() - q.x()) / self.zoom, (pos.y() - q.y()) / self.zoom)
         if d.get("annot") or d.get("obj"):
             dx, dy = pt[0] - d["start"][0], pt[1] - d["start"][1]
             if abs(dx) + abs(dy) > 2 / self.zoom:
                 d["moved"] = True
-            r = list(d["orig"])
-            if d["handle"] is None:
-                r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]
-            else:
-                h = d["handle"]
-                xi, yi = (0 if h in (0, 3) else 2), (1 if h in (0, 1) else 3)
-                r[xi] += dx
-                r[yi] += dy
-                if d.get("keep") or bool(e.modifiers() & Qt.ShiftModifier) != bool(d.get("obj")):
-                    o = d["orig"]
-                    k = max(.05, abs(r[2] - r[0]) / max(.1, o[2] - o[0]))
-                    nh = (o[3] - o[1]) * k
-                    r[yi] = o[4 - yi] + (nh if yi == 3 else -nh)
-                r = [min(r[0], r[2]), min(r[1], r[3]), max(r[0], r[2]), max(r[1], r[3])]
-                if r[2] - r[0] < 3 or r[3] - r[1] < .5:
-                    return
-            if d.get("obj") and not d["moved"]:
+            if not d["moved"]:
                 return
-            d["rect"] = tuple(r)
+            d["rect"] = tuple(self._dragged(d, dx, dy, e.modifiers()))
         elif "sel" in d:
             c = self.cache[d["sel"]]
             if c.text:
@@ -1603,6 +1749,10 @@ class View(QAbstractScrollArea):
                     if d["handle"] is None and it.get("img"):
                         it["x"] += dx
                         it["y"] += dy
+                    elif it.get("img"):
+                        o, n, k = it["rect"], d["rect"], it.get("k", (1, 1))
+                        kx, ky = (n[2] - n[0]) / max(.1, o[2] - o[0]), (n[3] - n[1]) / max(.1, o[3] - o[1])
+                        it.update(x=n[0] + (it["x"] - o[0]) * kx, y=n[1] + (it["y"] - o[1]) * ky, k=(k[0] * kx, k[1] * ky), part=None)
                     it["rect"] = d["rect"]
                 self.host.op("set_annot_rect", uid=d["uid"], xref=d["xref"], rect=d["rect"])
         elif "sel" in d:

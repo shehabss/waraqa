@@ -465,6 +465,19 @@ final class Book {
         }, done);
     }
 
+    /** The boxes of the marks on a page, for lining something up with them; not number `but`, and not notes or marks on words. */
+    void boxes(int i, int but, Got<List<RectF>> done) {
+        if (pdf == null) return;
+        work(() -> {
+            PDFAnnotation[] all = ((PDFPage) page(i)).getAnnotations(); List<RectF> l = new ArrayList<>();
+            for (int k = 0; all != null && k < all.length && l.size() < 300; k++) {
+                int t = all[k].getType(); if (k == but || t == 0 || t >= 8 && t <= 11 || skip(all[k])) continue;
+                Rect r = all[k].getBounds(); l.add(new RectF(r.x0, r.y0, r.x1, r.y1));
+            }
+            return l;
+        }, done);
+    }
+
     void change(Hit m, Got<PDFAnnotation> how, boolean remove, Runnable done) {
         edit(m.page, p -> {
             PDFAnnotation[] all = p.getAnnotations();

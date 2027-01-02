@@ -3,6 +3,8 @@
 MuPDF's content filter reports the box of every single thing a page paints and drops the ones we name. So a move is two
 filtered copies of the page content: one without the chosen things, and one with nothing but them, placed somewhere else.
 Nothing is covered up or turned into a picture."""
+import re
+
 from pymupdf import mupdf as m
 
 IMAGE, GLYPH = m.FZ_CULL_IMAGE, m.FZ_CULL_GLYPH
@@ -51,6 +53,62 @@ def to_screen(page, fitz):
     c = m.FzMatrix()
     m.pdf_page_transform(pdf_page(page), m.FzRect(), c)
     return fitz.Matrix(c.a, c.b, c.c, c.d, c.e, c.f)
+
+
+PAINTS = re.compile(rb"(?:^|[\s)\]>}])(?:f|F|f\*|B|B\*|b|b\*|S|s|sh|Tj|TJ|'|\"|BI|EI)(?=\s|$)")
+CALLS = re.compile(rb"/([^\s/<>\[\]()]+)\s+Do(?=\s|$)")
+
+
+def _form(obj, name):
+    """(the named drawing in the resources of obj, or None; the list it is in)"""
+    x = m.pdf_dict_gets(m.pdf_dict_gets(obj, "Resources"), "XObject")
+    f = m.pdf_dict_gets(x, name.decode("latin-1"))
+    return (f if m.pdf_is_stream(f) and m.pdf_to_name(m.pdf_dict_gets(f, "Subtype")) == "Form" else None), x
+
+
+def _stream(obj):
+    return bytes(m.fz_buffer_extract_copy(m.pdf_load_stream(obj)))
+
+
+def _empty(f, deep=0):
+    """True for a drawing that paints nothing any more."""
+    raw = _stream(f)
+    if deep > 40 or len(raw) > 200_000 or PAINTS.search(raw):
+        return False
+    for n in set(CALLS.findall(raw)):
+        g, _ = _form(f, n)
+        if g is None or not _empty(g, deep + 1):
+            return False
+    return True
+
+
+def sweep(doc, page, unwrap=False):
+    """Filtering leaves drawings behind that have become empty, and copies them again each time: twice as many after every move.
+    unwrap: where all that is left is one thing that was moved before, take it out of its wrapping, or each move adds another."""
+    pdf, obj = m.pdf_document_from_fz_document(doc.this), pdf_page(page).obj()
+    cs = m.pdf_dict_gets(obj, "Contents")
+    if not m.pdf_is_stream(cs):
+        return
+    old = raw = _stream(cs)
+    for n in set(CALLS.findall(raw)):
+        f, x = _form(obj, n)
+        if f is not None and _empty(f):
+            raw = re.sub(rb"/" + re.escape(n) + rb"\s+Do(?=\s|$)", b"", raw)
+            m.pdf_dict_dels(x, n.decode("latin-1"))
+    for _ in range(60 if unwrap else 0):
+        call = CALLS.findall(raw)
+        if len(call) != 1 or len(raw) > 200_000 or re.sub(rb"(?:^|\s)(?:[-+.\d]+|q|Q|cm|re|W\*?|n)(?=\s|$)", b"", CALLS.sub(b"", raw)).strip():
+            break
+        f, _x = _form(obj, call[0])
+        if f is None or m.pdf_dict_gets(f, "Group").m_internal or not m.pdf_dict_gets(f, "Resources").m_internal:
+            break
+        t, b = m.pdf_dict_get_matrix(f, m.pdf_new_name("Matrix")), m.pdf_dict_get_rect(f, m.pdf_new_name("BBox"))
+        head = "q %.6f %.6f %.6f %.6f %.5f %.5f cm %.4f %.4f %.4f %.4f re W n\n" % (t.a, t.b, t.c, t.d, t.e, t.f, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0)
+        inside = head.encode() + _stream(f) + b"\nQ"
+        raw = CALLS.sub(lambda _: inside, raw)
+        m.pdf_dict_puts(obj, "Resources", m.pdf_dict_gets(f, "Resources"))
+    if raw != old:
+        m.pdf_update_stream(pdf, cs, m.fz_new_buffer_from_copied_data(raw), 0)
 
 
 def raw_box(page, rect, fitz):
@@ -171,11 +229,13 @@ def move(fitz, doc, i, rect, to, kind="area"):
         run_filter(part, part[0], others)
         if not tally["full"]:
             return False
+        sweep(part, part[0], True)
     if cut:
         page.add_redact_annot(box, fill=(1, 1, 1), cross_out=False)
         page.apply_redactions(images=2, graphics=0, text=0)
     else:
         run_filter(doc, page, full)
+        sweep(doc, page)
     if part:
         page = doc[i]
         pad = 0 if cut else 1.5

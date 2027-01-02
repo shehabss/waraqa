@@ -405,8 +405,44 @@ def s_free(p, t):
 
 
 # draw, how long, the moment to show when motion is switched off
+def table(p, x, y, w, h, head):
+    """A small table, as pasted from Excel."""
+    box(p, x, y, w, h, "#FFFFFF", 0, GREY)
+    box(p, x, y, w, h / 4, head, 0)
+    p.setPen(QPen(QColor(GREY), 1))
+    for i in (1, 2, 3):
+        p.drawLine(QPointF(x, y + h * i / 4), QPointF(x + w, y + h * i / 4))
+    for i in (1, 2):
+        p.drawLine(QPointF(x + w * i / 3, y), QPointF(x + w * i / 3, y + h))
+
+
+def s_line(p, t):
+    acc, pink = theme.C["accent"], "#FF2D87"
+    sheet(p, 110, 12, 300, 246)
+    table(p, 140, 40, 200, 80, BLUE)
+    a, b = go(t, 1.0, 2.1), go(t, 3.3, 4.3)              # moved under the first, then made as wide
+    x, y, w = mid(212, 140, a), mid(166, 150, a), mid(138, 200, b)
+    table(p, x, y, w, 80, "#F59E0B")
+    p.setPen(QPen(QColor(acc), 1.4, Qt.DashLine))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(x - 3, y - 3, w + 6, 86))
+    for cx, cy in ((x - 3, y - 3), (x + w + 3, y - 3), (x + w + 3, y + 83), (x - 3, y + 83)):
+        box(p, cx - 4, cy - 4, 8, 8, "#FFFFFF", 4, acc, 1.4)
+    box(p, x + w, y + 32, 6, 16, acc if 2.9 < t < 4.7 else "#FFFFFF", 3, acc, 1.4)
+    p.setPen(QPen(QColor(pink), 2))
+    if 1.95 < t < 2.7:
+        p.drawLine(QPointF(140, 30), QPointF(140, 242))
+    if 4.15 < t < 4.9:
+        p.drawLine(QPointF(340, 30), QPointF(340, 242))
+    if t < 2.7:
+        mouse(p, x + 62, y + 44, tap(t, .7))
+    else:
+        k = go(t, 2.5, 3.1)
+        mouse(p, *((mid(202, x + w + 2, k), mid(194, y + 40, k)) if t < 4.9 else way(t, (4.9, 342, 190), (5.6, 440, 220))), tap(t, 3.1))
+
+
 SCENES = dict(heavy=(s_heavy, 5.6, 3.4), free=(s_free, 6.2, 5.0), open=(s_open, 4.6, 1.5), edit=(s_edit, 6.0, 5.2), mark=(s_mark, 5.6, 4.6), rub=(s_rub, 4.4, 2.3), pages=(s_pages, 5.2, 2.0),
-              click=(s_click, 6.4, 3.4), save=(s_save, 5.4, 3.8), find=(s_find, 5.0, 3.5))
+              click=(s_click, 6.4, 3.4), save=(s_save, 5.4, 3.8), find=(s_find, 5.0, 3.5), line=(s_line, 5.8, 4.5))
 
 TOUR = [
     ("heavy", "Heavy drawings open at once", "بيفتح الرسومات التقيلة بسرعة", "Waraqa was made for heavy files full of drawings, like CAD sheets. They open fast and stay sharp when you zoom.",
@@ -433,6 +469,8 @@ NEWS = [
      "شريط صغير جنب الزوم طول ما الملف بيتحفظ، وبعده \"اتحفظ\" بالأخضر."),
     ("1.12.0", "click", "", "Right click on files", "كليك يمين على الملفات", "Select files in a folder, right click, then Waraqa: merge, convert, shrink or print. On Windows 11 hold Shift.",
      "علّم على الملفات في الفولدر، كليك يمين، وبعدين ورقة: ادمج، حوّل، صغّر أو اطبع. في ويندوز 11 دوس معاها Shift."),
+    ("1.14.0", "line", "", "Everything in line", "كله على خط واحد", "Move a picture: a line shows when it is in line with the others. Pull a side to change only its width or height.",
+     "حرّك الصورة، وهيظهر خط لما تبقى مظبوطة مع اللي جنبها. ومن الجنب تكبّر العرض أو الطول لوحده."),
 ]
 FIRST = "1.10.0"                                         # copies from before this window existed are told what came since then
 

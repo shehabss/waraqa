@@ -53,7 +53,7 @@ final class Edits {
         final List<Rect> all = new ArrayList<>(); StructuredText t = dl.toStructuredText("preserve-images");
         try {
             t.walk(new StructuredTextWalker() {
-                public void onImageBlock(Rect b, Matrix m, Image i) { if (i != null) i.destroy(); all.add(b); }
+                public void onImageBlock(Rect b, Matrix m, Image i) { if (i != null) i.destroy(); if (b.x1 > b.x0 && b.y1 > b.y0) all.add(b); }               // inside out: cut off wholly, nobody sees it
                 public void beginTextBlock(Rect b, int flags) { }
                 public void endTextBlock() { }
                 public void beginLine(Rect b, int wmode, Point d) { }
@@ -178,7 +178,7 @@ final class Edits {
         } finally { p.destroy(); if (had) o.put("Annots", notes); else o.delete("Annots"); }
         sweep(pdf, pdf.findPage(i));
     }
-    private static final java.util.regex.Pattern PAINTS = java.util.regex.Pattern.compile("(?:^|\\s)(?:f|F|f\\*|B|B\\*|b|b\\*|S|s|sh|Tj|TJ|'|\"|EI)(?=\\s|$)"), CALLS = java.util.regex.Pattern.compile("/(Fm\\d+) Do\\b");
+    private static final java.util.regex.Pattern PAINTS = java.util.regex.Pattern.compile("(?:^|[\\s)\\]>}])(?:f|F|f\\*|B|B\\*|b|b\\*|S|s|sh|Tj|TJ|'|\"|EI)(?=\\s|$)"), CALLS = java.util.regex.Pattern.compile("/(Fm\\d+) Do\\b");
     /** The cutting leaves drawings behind that have become empty, and copies them again each time: twice as many after every change. */
     private static void sweep(PDFDocument pdf, PDFObject page) {
         PDFObject cs = page.get("Contents"), res = page.get("Resources"), x = nul(res) ? null : res.get("XObject");
@@ -324,10 +324,11 @@ final class Edits {
             Cut o = new Cut(); o.artHow = PDFPage.REDACT_LINE_ART_REMOVE_IF_TOUCHED; o.picHow = PDFPage.REDACT_IMAGE_REMOVE; float far = 20000;
             RectF[] round = {new RectF(-far, -far, far, b.top), new RectF(-far, b.bottom, far, far), new RectF(-far, b.top, b.left, b.bottom), new RectF(b.right, b.top, far, b.bottom)};
             if (kind == PICTURE) { o.art.add(new RectF(-far, -far, far, far)); for (Line l : lines(dl)) { boolean[] t = new boolean[l.chars.size()]; Arrays.fill(t, true); strips(l, t, o.text); } }
-            else { o.text = rest; Collections.addAll(o.art, round); if (!scan) Collections.addAll(o.pics, round); }
+            else { o.text = rest; Collections.addAll(o.art, round); }
+            if (kind == PICTURE ? !whole.isEmpty() : !scan) Collections.addAll(o.pics, round);           // without this every move would carry the rest of the page along, unseen
             cut(pdf, at, o);
             PDFObject c = pdf.findPage(at); StringBuilder s = new StringBuilder(); PDFObject cs = c.get("Contents");
-            Object[] one = kind == PICTURE ? null : single(cs, c);
+            Object[] one = kind == PICTURE && whole.isEmpty() ? null : single(cs, c);
             Buffer all = new Buffer(4096);
             if (cs.isArray()) for (int k = 0; k < cs.size(); k++) { all.writeBytes(cs.get(k).readStream()); all.writeBytes(new byte[]{'\n'}); } else all.writeBytes(cs.readStream());
             RectF clip = new RectF(box); clip.inset(-pad, -pad);
@@ -337,9 +338,8 @@ final class Edits {
             if (depth(part, 0) > 16) throw new IllegalStateException("copies of copies");          // the engine falls over far beyond this
         }
         if (!leave) {
-            if (kind == PICTURE) in.pics.add(box);
-            else if (scan) in.pics.add(box);
-            else { in.art.add(b); in.pics.addAll(whole); }
+            if (scan || kind == PICTURE && whole.isEmpty()) in.pics.add(box);
+            else { if (kind != PICTURE) in.art.add(b); for (RectF q : whole) { RectF g = new RectF(q); g.inset(-.02f, -.02f); in.pics.add(g); } }       // a hair outside the box, and the old one would stay behind
             cut(pdf, i, in);
             page = pdf.findPage(i);
         }

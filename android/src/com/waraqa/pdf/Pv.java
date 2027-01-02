@@ -64,7 +64,8 @@ final class Pv extends View {
     Book.Hit hit; private float hx, hy, gx, gy; private boolean carry;
     private PointF selFrom; private int selPage = -1; RectF[] sel; String selText;
     List<Book.Found> found = new ArrayList<>(); int foundAt = -1;
-    Grab grab; private RectF was; private boolean grip, lift; private RectF hitTo;
+    Grab grab; private RectF was; private boolean grip, lift; private RectF hitTo; private int side;       // side: 1 the corner, 2 the right side, 3 the bottom
+    private List<RectF> near = new ArrayList<>(); private int nearPage = -1; private final List<float[]> guides = new ArrayList<>();
     final List<Rule> rules = new ArrayList<>(); float ratio = 100;
     private final Map<Book.Sheet, Object[]> pieces = new WeakHashMap<>();       // page -> version, list of parts
     // reading
@@ -381,8 +382,9 @@ final class Pv extends View {
             if (hit != null && hit.page == i) {
                 RectF v = screen(i, hitTo != null ? hitTo : hit.box); v.offset(hx * q, hy * q); v.inset(-8, -8);
                 pen.setStyle(Paint.Style.STROKE); pen.setColor(skin.accent); pen.setStrokeWidth(4); pen.setPathEffect(new DashPathEffect(new float[]{14, 9}, 0)); c.drawRoundRect(v, 8, 8, pen); pen.setPathEffect(null);
-                if (bends(hit.type)) knob(c, v.right, v.bottom);
+                if (bends(hit.type)) knobs(c, v, hit.type != 3);
             }
+            if (i == nearPage && !guides.isEmpty()) guides(c, i);
         }
         if (ruler) {
             float mid = getHeight() * .4f, half = Math.max(34 * getResources().getDisplayMetrics().density, 16 * z);
@@ -441,6 +443,48 @@ final class Pv extends View {
     }
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
     private void knob(Canvas c, float x, float y) { fill.setAntiAlias(true); fill.setColor(0xFFFFFFFF); c.drawCircle(x, y, dp(10), fill); fill.setColor(0xFF6A2BE0); c.drawCircle(x, y, dp(7.5f), fill); fill.setAntiAlias(false); }
+    private static final float ROOM = 64;              // a side this long has room for a knob of its own
+    private void knobs(Canvas c, RectF v, boolean sides) {
+        if (sides && v.height() > dp(ROOM)) bar(c, v.right, v.centerY(), dp(5), dp(13));
+        if (sides && v.width() > dp(ROOM)) bar(c, v.centerX(), v.bottom, dp(13), dp(5));
+        knob(c, v.right, v.bottom);
+    }
+    private void bar(Canvas c, float x, float y, float a, float b) { fill.setAntiAlias(true); for (int i = 0; i < 2; i++) { float d = i * dp(2.5f), m = Math.min(a, b) - d; fill.setColor(i == 0 ? 0xFFFFFFFF : 0xFF6A2BE0); c.drawRoundRect(x - a + d, y - b + d, x + a - d, y + b - d, m, m, fill); } fill.setAntiAlias(false); }
+    /** Which knob of the box v the finger is on, 0 for none. */
+    private int knobAt(RectF v, float x, float y, boolean sides) {
+        if (Math.hypot(x - v.right, y - v.bottom) < dp(26)) return 1;
+        if (sides && v.height() > dp(ROOM) && x > v.right - dp(13) && x < v.right + dp(26) && Math.abs(y - v.centerY()) < dp(30)) return 2;
+        return sides && v.width() > dp(ROOM) && y > v.bottom - dp(13) && y < v.bottom + dp(26) && Math.abs(x - v.centerX()) < dp(30) ? 3 : 0;
+    }
+
+    // ---- in line with the rest of the page -----------------------------------
+    /** Asks what there is to line up with; until it is known, only the page itself counts. */
+    private void around(int page, int but) { nearPage = page; near = new ArrayList<>(); final List<RectF> l = near; book.boxes(page, but, x -> { if (near == l) l.addAll(x); }); }
+    /** Nudges r so that it is in line with something near. ex, ey: the edges that may move, 1 the first, 2 the second, 3 both (then the middle counts too). */
+    private void line(int page, RectF own, RectF r, int ex, int ey) {
+        boolean was = !guides.isEmpty(); guides.clear(); Book.Sheet s = book.sheets[page]; float tol = dp(7) / (z * k(page)); List<RectF> all = new ArrayList<>();
+        List<RectF> l = new ArrayList<>(near); Object[] o = pieces.get(s); if (o != null && o[1] != null) for (Object q : (List<?>) o[1]) { RectF b = ((Edits.Part) q).box; RectF w = new RectF(own); w.inset(-1, -1); if (!w.contains(b)) l.add(b); }
+        for (RectF b : l) { RectF v = screen(page, b); if (v.right > 0 && v.bottom > 0 && v.left < getWidth() && v.top < getHeight() && Math.max(v.width(), v.height()) > dp(8) && all.size() < 300) all.add(b); }
+        all.add(new RectF(s.x0, s.y0, s.x0 + s.w, s.y0 + s.h));
+        for (int ax = 0; ax < 2; ax++) {
+            int e = ax == 0 ? ex : ey; if (e == 0) continue; float best = Float.NaN;
+            for (RectF b : all) for (int m = 0; m < 3; m++) if (m < 2 ? (e >> m & 1) != 0 : e == 3) for (int n = m < 2 ? 0 : 2; n < (m < 2 ? 2 : 3); n++) { float d = at(b, ax, n) - at(r, ax, m); if (Math.abs(d) <= tol && !(Math.abs(d) >= Math.abs(best))) best = d; }
+            if (!Float.isNaN(best)) { if (ax == 0) { if ((e & 1) != 0) r.left += best; if ((e & 2) != 0) r.right += best; } else { if ((e & 1) != 0) r.top += best; if ((e & 2) != 0) r.bottom += best; } }
+            for (int m = 0; m < 3; m++) if (m < 2 ? (e >> m & 1) != 0 : e == 3) { float v = at(r, ax, m), a = at(r, 1 - ax, 0), z1 = at(r, 1 - ax, 1); boolean any = false;
+                for (RectF b : all) for (int n = m < 2 ? 0 : 2; n < (m < 2 ? 2 : 3); n++) if (Math.abs(at(b, ax, n) - v) < .06f) { any = true; a = Math.min(a, at(b, 1 - ax, 0)); z1 = Math.max(z1, at(b, 1 - ax, 1)); }
+                if (any) guides.add(new float[]{ax, v, a, z1, m == 2 ? 1 : 0}); }
+        }
+        if (!was && !guides.isEmpty()) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+    private static float at(RectF r, int ax, int m) { float a = ax == 0 ? r.left : r.top, b = ax == 0 ? r.right : r.bottom; return m == 0 ? a : m == 1 ? b : (a + b) / 2; }
+    private void guides(Canvas c, int i) {
+        pen.setStyle(Paint.Style.STROKE); pen.setColor(0xFFFF2D87); pen.setStrokeWidth(dp(1.5f)); float o = dp(8);
+        for (float[] g : guides) {
+            if (g[4] > 0) pen.setPathEffect(new DashPathEffect(new float[]{dp(6), dp(4)}, 0));
+            if (g[0] == 0) { float x = px(i, g[1]); c.drawLine(x, Math.max(-o, py(i, g[2]) - o), x, Math.min(getHeight() + o, py(i, g[3]) + o), pen); } else { float y = py(i, g[1]); c.drawLine(Math.max(-o, px(i, g[2]) - o), y, Math.min(getWidth() + o, px(i, g[3]) + o), y, pen); }
+            pen.setPathEffect(null);
+        }
+    }
     static boolean bends(int type) { return type >= 3 && type <= 7 || type == 13 || type == 15; }
     /** What can be tapped, once a tool for changing the page is chosen. */
     private List<Edits.Part> parts(int i) {
@@ -457,7 +501,7 @@ final class Pv extends View {
         RectF v = screen(i, grab.to);
         if (grab.pic != null && !grab.to.equals(grab.from)) { pic.setAlpha(grab.busy ? 255 : 205); c.drawBitmap(grab.pic, null, v, pic); pic.setAlpha(255); }
         v.inset(-5, -5); pen.setStyle(Paint.Style.STROKE); pen.setColor(skin.accent); pen.setStrokeWidth(dp(1.6f)); c.drawRect(v, pen);
-        if (!grab.busy) knob(c, v.right, v.bottom);
+        if (!grab.busy) knobs(c, v, true);
     }
     /** Picks up one thing: its picture follows the finger. */
     void take(int page, RectF box, int kind) {
@@ -495,14 +539,14 @@ final class Pv extends View {
                 edge = (sx <= 1 ? 1 : 0) | (sx >= (double) span() * z - getWidth() - 1 ? 2 : 0) | (sy <= low() + 1 ? 4 : 0) | (sy >= high() - getHeight() - 1 ? 8 : 0); x0 = x; y0 = y;
                 if (tool == MOVE && grab != null) {
                     if (grab.busy) break;
-                    RectF v = screen(grab.page, grab.to); was = new RectF(grab.to); grip = Math.hypot(x - v.right - 5, y - v.bottom - 5) < dp(26); v.inset(-dp(8), -dp(8)); lift = !grip && v.contains(x, y);
-                    if (grip || lift) break;
+                    RectF v = screen(grab.page, grab.to); was = new RectF(grab.to); v.inset(-5, -5); side = knobAt(v, x, y, true); grip = side > 0; v.inset(5 - dp(8), 5 - dp(8)); lift = !grip && v.contains(x, y);
+                    if (grip || lift) { around(grab.page, -1); break; }
                 }
-                if (hit != null && tool == NONE && bends(hit.type)) { RectF v = screen(hit.page, hit.box); if (Math.hypot(x - v.right - 8, y - v.bottom - 8) < dp(26)) { grip = true; hitTo = new RectF(hit.box); break; } }
+                if (hit != null && tool == NONE && bends(hit.type)) { RectF v = screen(hit.page, hit.box); v.inset(-8, -8); side = knobAt(v, x, y, hit.type != 3); if (side > 0) { grip = true; hitTo = new RectF(hit.box); around(hit.page, hit.index); break; } }
                 if (tool == MEASURE) { float near = dp(26); Rule best = null; boolean head = false;
                     for (Rule m : rules) if (m.page >= first() && m.page <= last()) { double da = Math.hypot(px(m.page, m.a.x) - x, py(m.page, m.a.y) - y), db = Math.hypot(px(m.page, m.b.x) - x, py(m.page, m.b.y) - y); if (Math.min(da, db) < near) { near = (float) Math.min(da, db); best = m; head = da < db; } }
                     if (best != null) { rules.remove(best); ptPage = best.page; pts = new ArrayList<>(Arrays.asList(head ? best.b : best.a, head ? best.a : best.b)); moved = true; invalidate(); break; } }
-                if (hit != null) { RectF v = screen(hit.page, hit.box); v.inset(-30, -30); carry = v.contains(x, y) && hit.type != 8 && hit.type != 9 && hit.type != 11; }
+                if (hit != null) { RectF v = screen(hit.page, hit.box); v.inset(-30, -30); carry = v.contains(x, y) && hit.type != 8 && hit.type != 9 && hit.type != 11; if (carry) around(hit.page, hit.index); }
                 if (draws && !carry) { ptPage = pageAt(x, y); pts = new ArrayList<>(); pts.add(pt(ptPage, x, y)); lines = null; if (tool == HL) book.needText(ptPage, this::invalidate); }
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -512,12 +556,12 @@ final class Pv extends View {
                 if (grip || lift) {
                     if (!moved && Math.hypot(x - gx, y - gy) <= slop) break;
                     moved = true; Book.Sheet o = book.sheets[lift || hitTo == null ? grab.page : hit.page];
-                    if (lift) { float q = z * k(grab.page), ax = inside((x - gx) / q, was.left, was.right, o.x0, o.x0 + o.w), ay = inside((y - gy) / q, was.top, was.bottom, o.y0, o.y0 + o.h); grab.to.set(was); grab.to.offset(ax, ay); }
-                    else if (hitTo != null) stretch(hit.box, hitTo, pt(hit.page, x, y), hit.type == 13 || hit.type == 15, points(hit.page, 6));
-                    else stretch(was, grab.to, pt(grab.page, x, y), true, points(grab.page, 6));
+                    if (lift) { float q = z * k(grab.page), ax = inside((x - gx) / q, was.left, was.right, o.x0, o.x0 + o.w), ay = inside((y - gy) / q, was.top, was.bottom, o.y0, o.y0 + o.h); grab.to.set(was); grab.to.offset(ax, ay); line(grab.page, was, grab.to, 3, 3); }
+                    else if (hitTo != null) stretch(hit.page, hit.box, hitTo, x - gx, y - gy, hit.type == 13 || hit.type == 15);
+                    else stretch(grab.page, was, grab.to, x - gx, y - gy, true);
                     invalidate(); break;
                 }
-                if (carry) { float q = z * k(hit.page); if (moved || Math.hypot(x - gx, y - gy) > slop) { moved = true; Book.Sheet o = book.sheets[hit.page]; hx = inside((x - gx) / q, hit.box.left, hit.box.right, o.x0, o.x0 + o.w); hy = inside((y - gy) / q, hit.box.top, hit.box.bottom, o.y0, o.y0 + o.h); invalidate(); } break; }
+                if (carry) { float q = z * k(hit.page); if (moved || Math.hypot(x - gx, y - gy) > slop) { moved = true; Book.Sheet o = book.sheets[hit.page]; hx = inside((x - gx) / q, hit.box.left, hit.box.right, o.x0, o.x0 + o.w); hy = inside((y - gy) / q, hit.box.top, hit.box.bottom, o.y0, o.y0 + o.h); RectF r = new RectF(hit.box); r.offset(hx, hy); line(hit.page, hit.box, r, 3, 3); hx = r.left - hit.box.left; hy = r.top - hit.box.top; invalidate(); } break; }
                 if (pts != null) {
                     PointF n = pt(ptPage, x, y);
                     if (tool == PEN || tool == RUB || free()) { for (int h = 0; h < e.getHistorySize(); h++) pts.add(pt(ptPage, e.getHistoricalX(h), e.getHistoricalY(h))); pts.add(n); if (tool == HL) lines = over(ptPage, pts.get(0), n); }
@@ -530,6 +574,7 @@ final class Pv extends View {
                 break;
             case MotionEvent.ACTION_POINTER_UP: fx = Float.NaN; break;
             case MotionEvent.ACTION_UP:
+                if (!guides.isEmpty()) { guides.clear(); invalidate(); }
                 if (selFrom != null) { selFrom = null; if (selText != null && selText.trim().length() > 0) host.selected(selText); else { sel = null; invalidate(); } }
                 else if (grip && hitTo != null) { grip = false; final RectF n = hitTo, o = new RectF(hit.box); hitTo = null; if (moved && !n.equals(o)) { final Book.Hit h = hit; h.box.set(n); book.change(h, m -> Book.place(m, o, n), false, null); } }
                 else if (grip || lift) { grip = lift = false; if (moved && !grab.to.equals(was)) { grab.busy = true; invalidate(); host.shifted(grab); } }
@@ -551,12 +596,16 @@ final class Pv extends View {
         return true;
     }
     private int edge; private float x0, y0;
-    private void drop() { carry = false; hx = hy = 0; hitTo = null; if ((grip || lift) && grab != null) grab.to.set(was); grip = lift = false; }
-    /** The far corner follows the finger; the near one stays. */
-    private static void stretch(RectF o, RectF n, PointF f, boolean even, float least) {
-        float w = Math.max(least, f.x - o.left), h = Math.max(least, f.y - o.top);
-        if (even) { float g = Math.max(.02f, Math.max(w / Math.max(.1f, o.width()), h / Math.max(.1f, o.height()))); w = o.width() * g; h = o.height() * g; }
-        n.set(o.left, o.top, o.left + w, o.top + h);
+    private void drop() { guides.clear(); carry = false; hx = hy = 0; hitTo = null; if ((grip || lift) && grab != null) grab.to.set(was); grip = lift = false; }
+    /** The knob follows the finger: the corner (even: the shape stays), or one side alone. The opposite sides stay where they are. */
+    private void stretch(int page, RectF o, RectF n, float dx, float dy, boolean even) {
+        float q = z * k(page), w = Math.max(.1f, o.width()), h = Math.max(.1f, o.height()), least = points(page, 6); dx /= q; dy /= q; n.set(o);
+        if (side == 2) { n.right = Math.max(o.left + Math.min(least, w), o.right + dx); line(page, o, n, 2, 0); return; }
+        if (side == 3) { n.bottom = Math.max(o.top + Math.min(least, h), o.bottom + dy); line(page, o, n, 0, 2); return; }
+        if (!even) { n.right = Math.max(o.left + Math.min(least, w), o.right + dx); n.bottom = Math.max(o.top + Math.min(least, h), o.bottom + dy); line(page, o, n, 2, 2); return; }
+        float g = Math.max(Math.min(1, least / Math.max(w, h)), ((w + dx) * w + (h + dy) * h) / (w * w + h * h)); n.right = o.left + w * g; n.bottom = o.top + h * g;
+        RectF t = new RectF(n); line(page, o, t, 2, 2); float ax = t.right - n.right, ay = t.bottom - n.bottom;         // the nearer of the two decides the size
+        if (ax != 0 || ay != 0) { g += ax != 0 && (ay == 0 || Math.abs(ax) <= Math.abs(ay)) ? ax / w : ay / h; n.right = o.left + w * g; n.bottom = o.top + h * g; final float a = ax, b = ay; guides.removeIf(l -> Math.abs(l[1] - (l[0] == 0 ? n.right : n.bottom)) > .06f); }
     }
     private void pickUp(float x, float y) {
         int p = pageAt(x, y); PointF q = pt(p, x, y); float tol = dp(7) / (z * k(p)); Edits.Part best = null; double area = 0; List<Edits.Part> l = parts(p);

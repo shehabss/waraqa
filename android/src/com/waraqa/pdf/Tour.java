@@ -19,7 +19,8 @@ final class Tour extends View {
         {"pages", "Arrange the pages", "رتّب الصفحات", "From the three dots at the top: arrange pages, print, turn into pictures, set a password.", "من التلات نقط اللي فوق: ترتيب الصفحات، طباعة، تحويل لصور، وكلمة سر."}};
     /** version, the tool it brought, then as above. Shown from the last line up. A new version adds its line here. */
     static final String[][] NEWS = {
-        {"1.2", "rub", "rub", "The eraser", "الاستيكة", "Mark up, then Eraser: it rubs out just the bit you pass over of what you drew.", "علّم، وبعدين استيكة: بتمسح الحتة اللي بتعدّي عليها بس من اللي رسمته."}};
+        {"1.2", "rub", "rub", "The eraser", "الاستيكة", "Mark up, then Eraser: it rubs out just the bit you pass over of what you drew.", "علّم، وبعدين استيكة: بتمسح الحتة اللي بتعدّي عليها بس من اللي رسمته."},
+        {"1.5", "", "line", "Everything in line", "كله على خط واحد", "Move a picture: a line shows when it is in line with the others. Pull a side to change only its width or height.", "حرّك الصورة، وهيظهر خط لما تبقى مظبوطة مع اللي جنبها. ومن الجنب تكبّر العرض أو الطول لوحده."}};
     static final String FIRST = "1.1";                  // phones from before this existed are told what came since then
 
     private static final float W = 320, H = 230;
@@ -65,12 +66,12 @@ final class Tour extends View {
         fill(fade(k.accent, .28f + .3f * down)); c.drawCircle(fx, fy, 11 - 2 * down, p); pen(0xFFFFFFFF, 1.6f); c.drawCircle(fx, fy, 11 - 2 * down, p);
     }
 
-    private float length() { switch (name) { case "heavy": return 5.4f; case "free": return 6; case "open": return 4.8f; case "mark": return 5.4f; case "rub": return 4.2f; case "edit": return 5.8f; default: return 5; } }
-    private float best() { switch (name) { case "heavy": return 3.4f; case "free": return 5; case "open": return 1.6f; case "mark": return 4.6f; case "rub": return 2.3f; case "edit": return 5; default: return 2; } }
+    private float length() { switch (name) { case "heavy": return 5.4f; case "free": return 6; case "open": return 4.8f; case "mark": return 5.4f; case "rub": return 4.2f; case "edit": case "line": return 5.8f; default: return 5; } }
+    private float best() { switch (name) { case "heavy": return 3.4f; case "free": return 5; case "open": return 1.6f; case "mark": return 4.6f; case "rub": return 2.3f; case "edit": return 5; case "line": return 4.5f; default: return 2; } }
 
     @Override protected void onDraw(Canvas canvas) {
         c = canvas; c.drawColor(k.raised); c.save(); float s = Math.min(getWidth() / W, getHeight() / H); c.translate((getWidth() - W * s) / 2, 0); c.scale(s, s); float n = length(), t = still ? best() : (SystemClock.uptimeMillis() - t0) / 1000f % n; al = 1;
-        switch (name) { case "heavy": heavy(t); break; case "free": free(t); break; case "open": open(t); break; case "mark": lined(); marks(t); break; case "rub": lined(); rub(t); break; case "edit": edit(t); break; default: pages(t); }
+        switch (name) { case "heavy": heavy(t); break; case "free": free(t); break; case "open": open(t); break; case "mark": lined(); marks(t); break; case "rub": lined(); rub(t); break; case "edit": edit(t); break; case "line": line(t); break; default: pages(t); }
         al = 1; float q = still ? 0 : Math.max(1 - t / .25f, 1 - (n - t) / .25f); if (q > 0) c.drawColor(fade(k.raised, q));
         c.restore(); if (!still) postInvalidateOnAnimation();
     }
@@ -132,6 +133,16 @@ final class Tour extends View {
         if (t > 2.1f) { box(86, 88, 180, 28, 0xFFEAF4FF, 5); edge(86, 88, 180, 28, k.accent, 5, 1.6f); } word(s, 94, 88, 160, 28, 16, INK, true, -1);
         if (t > 2.1f && (int) (t * 2.4f) % 2 == 1) { float x = 95 + p.measureText(s); pen(INK, 1.4f); c.drawLine(x, 94, x, 110, p); }
         way(t, 0, 60, 200, 1, 39, 75, 1.3f, 39, 75, 2.1f, 150, 102, 2.5f, 150, 102, 3.1f, 226, 196); finger(0, t < 1.6f ? (t - 1) / .4f : (t - 2.1f) / .4f);
+    }
+    private void table(float x, float y, float w, float h, int head) {
+        box(x, y, w, h, 0xFFFFFFFF, 0); box(x, y, w, h / 4, head, 0); edge(x, y, w, h, GREY, 0, 1); for (int i = 1; i < 4; i++) c.drawLine(x, y + h * i / 4, x + w, y + h * i / 4, p); for (int i = 1; i < 3; i++) c.drawLine(x + w * i / 3, y, x + w * i / 3, y + h, p);
+    }
+    private void line(float t) {
+        sheet(50, 10, 220, 210, 0, null); table(70, 30, 150, 64, BLUE); float a = go(t, 1, 2.1f), b = go(t, 3.3f, 4.3f), x = mid(126, 70, a), y = mid(138, 120, a), w = mid(100, 150, b); table(x, y, w, 64, 0xFFF59E0B);
+        edge(x - 3, y - 3, w + 6, 70, k.accent, 2, 1.4f); box(x + w, y + 24, 6, 16, k.accent, 3); box(x + w - 2, y + 62, 10, 10, k.accent, 5);
+        pen(0xFFFF2D87, 2); if (t > 1.95f && t < 2.7f) c.drawLine(70, 22, 70, 194, p); if (t > 4.15f && t < 4.9f) c.drawLine(220, 22, 220, 194, p);
+        if (t < 2.5f) { fx = x + 44; fy = y + 36; } else if (t < 4.9f) { float q = go(t, 2.5f, 3.1f); fx = mid(114, x + w + 3, q); fy = mid(156, y + 32, q); } else way(t, 4.9f, 223, 152, 5.6f, 296, 190);
+        finger(t > .8f && t < 2.5f || t > 3.1f && t < 4.9f ? 1 : 0, t < 2.5f ? (t - .6f) / .4f : (t - 3.1f) / .4f);
     }
     private void pages(float t) {
         float q = go(t, 1.2f, 2.5f), d = go(t, 1, 1.2f) - go(t, 2.6f, 3); box(26, 24, 268, 182, k.canvas, 12);

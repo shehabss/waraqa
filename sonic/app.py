@@ -962,10 +962,12 @@ class Caps(QFrame):
             if not it["subject"].startswith("Sonic"):
                 self.colors((9, 9, 9), lambda c: tab.op("style_annot", uid=uid, xref=x, style={"color": c}))
                 self.sep()
+            if it["subject"] == "SonicImage":
+                self.hint(T("Corner: whole size. Side: width or height", "الركن بيكبّرها كلها، والجنب العرض أو الطول لوحده"))
             self.h.addWidget(btn("note", T("Comment", "تعليق"), lambda: tab.ask_note(uid, None, it), size=16))
             self.h.addWidget(btn("trash", T("Delete", "امسح"), tab.view.delete_selected, size=16, color=theme.C["danger"]))
         elif tool == "move" and tab.view.sel_obj:
-            self.hint(T("Drag to move, drag a corner to resize", "اسحبه عشان تنقله، أو اسحب ركن عشان تكبّر وتصغّر"))
+            self.hint(T("Drag to move. Corner: whole size. Side: width or height", "اسحبه عشان تنقله. الركن بيكبّره كله، والجنب العرض أو الطول لوحده"))
             self.h.addWidget(btn("copy", T("Copy as a picture", "انسخها صورة"), lambda: tab.view.sel_obj and tab.snip(tab.view.sel_obj["uid"], tab.view.sel_obj["rect"]), size=16))
             self.h.addWidget(btn("trash", T("Delete", "امسح"), tab.view.delete_selected, size=16, color=theme.C["danger"]))
         elif tool in SHAPES:
